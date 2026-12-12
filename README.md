@@ -112,9 +112,10 @@ The Simplified Chinese text and base glyphs used by this project come from the *
 
 #### 3DS 运行时与资源预处理
 
-- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)**（AGPL-3.0）：Cinnamon 3DS 原生 GameMaker 运行时。本仓库 `runtime/code.bin` 即该运行时的可执行体，负责在 3DS 上解释执行经 `cinnamon-preprocessor` 处理过的 GameMaker 数据，并处理双屏输出、按键映射与 3DS 系统菜单交互（HOME 键、休眠、关闭）。
+- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)**（AGPL-3.0）：Cinnamon 3DS 原生 GameMaker 运行时。本仓库 `runtime/code.bin` 即该运行时的可执行体，负责在 3DS 上解释执行经 `cinnamon-preprocessor` 处理过的 GameMaker 数据，并处理双屏输出与按键映射。
 - **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)**：GameMaker `data.win` 的 3DS 目标预处理器，`bin/` 中的 `cinnamon-preprocessor`（Windows 版 `cinnamon-preprocessor.exe`）即为该工具。构建时由它把打完补丁的 `data.win` 转成 3DS 运行时可读取的 romfs 资源；它对输入文件名有硬性要求，必须叫 `data.win`。
-- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)**：Cinnamon 社区维护的差分补丁集合，本项目 `patches/pc_to_3ds_ds.xdelta` 的双屏适配思路与格式即源自这一脉络。
+- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)**：Cinnamon 社区维护的差分补丁集合，是双屏适配这条技术路线的公开参考；
+  本项目实际分发的 `patches/pc_to_3ds_ds.xdelta` 由 @casrielasriel 制作（见下节），并非直接取自该仓库。
 - **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)**（AGPL-3.0）：Cinnamon 的上游开源 GameMaker 运行时，3DS/Wii U 移植的公共基础。上面的 cinnamon-runner 在其之上做了平台适配。
 
 #### 双屏差分补丁
@@ -230,9 +231,10 @@ This project builds on a number of open-source projects and community efforts. T
 
 #### 3DS runtime and asset preprocessing
 
-- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)** (AGPL-3.0) — the native GameMaker runtime for 3DS. `runtime/code.bin` is this runtime's executable; it interprets the preprocessed GameMaker data on the 3DS and handles dual-screen output, input mapping, and system integration (HOME button, sleep, power-off).
+- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)** (AGPL-3.0) — the native GameMaker runtime for 3DS. `runtime/code.bin` is this runtime's executable; it interprets the preprocessed GameMaker data on the 3DS and handles dual-screen output and input mapping.
 - **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** — the 3DS-targeted `data.win` preprocessor. The `cinnamon-preprocessor` binaries in `bin/` come from it; the build uses it to convert the patched `data.win` into romfs assets the runtime can read. It requires the input file to be named `data.win`.
-- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)** — the community delta-patch collection behind the dual-screen approach used by `patches/pc_to_3ds_ds.xdelta`.
+- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)** — a community collection of delta patches, and the public reference for the dual-screen approach in general.
+  The `patches/pc_to_3ds_ds.xdelta` actually shipped here is by @casrielasriel (see the next section), not taken directly from that repository.
 - **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)** (AGPL-3.0) — the upstream open-source GameMaker runtime that cinnamon-runner builds its 3DS/Wii U ports on.
 
 #### Dual-screen patch
