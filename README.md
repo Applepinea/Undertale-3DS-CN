@@ -108,17 +108,37 @@ The Simplified Chinese text and base glyphs used by this project come from the *
 
 ### 参考与致谢
 
-本项目在开发与资源构建过程中参考并使用了以下开源项目与社区成果：
+本项目站在不少开源项目与社区成果之上。下面按「用在哪里」分类列出，并说明各自在构建流程中的位置。
 
-- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)** & **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** & **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)**：3DS/Wii U 原生 GameMaker 运行时、资源预处理器与双屏补丁基础。
-- **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)**：Cinnamon 的上游开源 GameMaker 运行时。
-- **[@casrielasriel](https://github.com/casrielasriel)**：双屏差分补丁 `patches/pc_to_3ds_ds.xdelta` 的作者，本项目 3DS 双屏版的基础。
-- **Undertale PSP Port (`Butterscotch Preprocessor`)**：GUI 构建器交互流程与“用户自备正版文件进行本地预处理”分发思路的参考。
-- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)**：12px 像素中文字体（SIL OFL 1.1），及其上游字体项目 Ark Pixel、Cubic 11、Galmuri。
-- **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)**：ExeFS / RomFS / CXI 打包工具。
-- **[3DSGuy / Project_CTR (makerom)](https://github.com/3DSGuy/Project_CTR)**：CIA 打包工具。
-- **[jmacd / xdelta](https://github.com/jmacd/xdelta-gpl)**：二进制差分补丁工具。
-- **[nothings / stb](https://github.com/nothings/stb)**：`stb_image.h` 与 `stb_image_write.h`。
+#### 3DS 运行时与资源预处理
+
+- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)**（AGPL-3.0）：Cinnamon 3DS 原生 GameMaker 运行时。本仓库 `runtime/code.bin` 即该运行时的可执行体，负责在 3DS 上解释执行经 `cinnamon-preprocessor` 处理过的 GameMaker 数据，并处理双屏输出、按键映射与 3DS 系统菜单交互（HOME 键、休眠、关闭）。
+- **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)**：GameMaker `data.win` 的 3DS 目标预处理器，`bin/` 中的 `cinnamon-preprocessor`（Windows 版 `cinnamon-preprocessor.exe`）即为该工具。构建时由它把打完补丁的 `data.win` 转成 3DS 运行时可读取的 romfs 资源；它对输入文件名有硬性要求，必须叫 `data.win`。
+- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)**：Cinnamon 社区维护的差分补丁集合，本项目 `patches/pc_to_3ds_ds.xdelta` 的双屏适配思路与格式即源自这一脉络。
+- **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)**（AGPL-3.0）：Cinnamon 的上游开源 GameMaker 运行时，3DS/Wii U 移植的公共基础。上面的 cinnamon-runner 在其之上做了平台适配。
+
+#### 双屏差分补丁
+
+- **[@casrielasriel](https://github.com/casrielasriel)**：双屏差分补丁 `patches/pc_to_3ds_ds.xdelta` 的作者。这个补丁把 PC 版 v1.08 的 `data.win` 改写为 3DS 双屏布局（上下屏分区、对话框与战斗界面重排），是本项目 3DS 双屏版的技术基础；本仓库仅随构建器一并分发，不对其重新授权。
+
+#### 字体
+
+- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)**（SIL OFL 1.1）：本项目使用的 12px 像素中文字体。`fonts/` 下三份 BDF（`zh_hans`、`latin`、`ja`）来自该字体，构建时按 `font_charsets.json` 里六套字号/缩放配置（em 8/10/12/12(×1.75)/24/48）分别栅格化为 6 张字库图集；保留原版 ASCII 字形，仅叠加中文字形。
+  - 上游字体：[Ark Pixel](https://github.com/TakWolf/ark-pixel-font)、[Cubic 11](https://github.com/ACh-K/Cubic-11)、[Galmuri](https://github.com/quiple/galmuri)，三者的 OFL 许可证原文收录在 `fonts/LICENSES/`。
+
+#### 打包工具链
+
+- **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)**：3DS 的 ExeFS / RomFS / CXI 打包工具。构建的最后一步用它依次打包 `exefs.bin`、`romfs.bin`，再合成 CIA 容器内的 `.cxi`；合成 CXI 时必须带 `--not-encrypt`，否则成品无法在实机或 Citra 上运行。
+- **[3DSGuy / Project_CTR (makerom)](https://github.com/3DSGuy/Project_CTR)**：CIA 打包工具。本项目用它把 `.cxi` 封成可安装的 `UNDERTALE_CN.cia`，调用时保留 `-ignoresign`（不签名，实机需通过 FBI 等方式安装）。
+- **[jmacd / xdelta](https://github.com/jmacd/xdelta-gpl)**：二进制差分工具。构建第一步用 `xdelta3 -d -s <你的 data.win> patches/pc_to_3ds_ds.xdelta` 还原出 3DS 双屏版数据。
+
+#### 其他
+
+- **[nothings / stb](https://github.com/nothings/stb)**（公有领域 / MIT 双许可）：`third_party/stb/` 下的 `stb_image.h` 与 `stb_image_write.h`。`patcher_core.cpp` 用前者从 `data.win` 的 `TXTR` 段解码原版 PNG 贴图——原版字形图集与战斗/存档按钮的边框、图标都在其中（只编入 `STBI_ONLY_PNG`）——用后者把合成好的字库图集重新编码成 PNG 写回 `TXTR`。
+- **Undertale PSP Port（`Butterscotch Preprocessor`）**：GUI 构建器的交互流程参考——「让用户自备正版文件、在本机完成预处理、工具本身不分发游戏资源」这一分发思路即由此而来。本项目 Windows 端 `src/win_gui.cpp` 的布局与操作顺序（选目录 → 勾选输出格式 → 开始构建 → 进度条）也参照了它。
+
+#### 汉化
+
 - **百度 Undertale 吧 · 贴吧汉化组（现「好人汉化组」）**：全部简体中文文本与基础中文字库，详见上方[汉化章节](#汉化--chinese-localization)。
 
 ---
@@ -206,13 +226,38 @@ The project's own code is released under the **GNU Affero General Public License
 
 ### Credits & Referenced Projects
 
-- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)**, **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** & **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)** — 3DS GameMaker runner, asset preprocessor, and dual-screen patch base.
-- **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)** — Upstream open-source GameMaker runner.
-- **[@casrielasriel](https://github.com/casrielasriel)** — Author of the dual-screen patch `patches/pc_to_3ds_ds.xdelta`, the basis of this 3DS dual-screen build.
-- **Undertale PSP Port (`Butterscotch Preprocessor`)** — UX inspiration for the local user-supplied preprocessing workflow.
-- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)** — Open-source 12px pixel font (SIL OFL 1.1) and its upstream projects (Ark Pixel, Cubic 11, Galmuri).
-- **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)**, **[3DSGuy / Project_CTR (makerom)](https://github.com/3DSGuy/Project_CTR)**, **[jmacd / xdelta](https://github.com/jmacd/xdelta-gpl)**, **[nothings / stb](https://github.com/nothings/stb)**.
-- **百度 Undertale 吧 · 贴吧汉化组 (now 「好人汉化组」)** — All Simplified Chinese text and base Chinese glyphs; see the [Chinese Localization](#chinese-localization) section above.
+This project builds on a number of open-source projects and community efforts. They are grouped below by where they are used in the build.
+
+#### 3DS runtime and asset preprocessing
+
+- **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)** (AGPL-3.0) — the native GameMaker runtime for 3DS. `runtime/code.bin` is this runtime's executable; it interprets the preprocessed GameMaker data on the 3DS and handles dual-screen output, input mapping, and system integration (HOME button, sleep, power-off).
+- **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** — the 3DS-targeted `data.win` preprocessor. The `cinnamon-preprocessor` binaries in `bin/` come from it; the build uses it to convert the patched `data.win` into romfs assets the runtime can read. It requires the input file to be named `data.win`.
+- **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)** — the community delta-patch collection behind the dual-screen approach used by `patches/pc_to_3ds_ds.xdelta`.
+- **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)** (AGPL-3.0) — the upstream open-source GameMaker runtime that cinnamon-runner builds its 3DS/Wii U ports on.
+
+#### Dual-screen patch
+
+- **[@casrielasriel](https://github.com/casrielasriel)** — author of `patches/pc_to_3ds_ds.xdelta`, which rewrites the Steam v1.08 `data.win` into the 3DS dual-screen layout (screen split, dialogue and battle UI reflow). It is the technical basis of this 3DS build; this repository redistributes it alongside the builder and does not relicense it.
+
+#### Fonts
+
+- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)** (SIL OFL 1.1) — the 12px pixel CJK font used here. The three BDF files in `fonts/` (`zh_hans`, `latin`, `ja`) come from it; at build time each of the six em/scale configurations in `font_charsets.json` (em 8/10/12/12×1.75/24/48) is rasterized into its own atlas. Original ASCII glyphs are preserved; only CJK glyphs are added.
+  - Upstream fonts: [Ark Pixel](https://github.com/TakWolf/ark-pixel-font), [Cubic 11](https://github.com/ACh-K/Cubic-11), [Galmuri](https://github.com/quiple/galmuri). Their OFL texts are bundled in `fonts/LICENSES/`.
+
+#### Packaging toolchain
+
+- **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)** — ExeFS / RomFS / CXI packer. The build uses it to pack `exefs.bin` and `romfs.bin`, then to assemble the `.cxi` inside the CIA container; `--not-encrypt` is required or the result will not boot on hardware or Citra.
+- **[3DSGuy / Project_CTR (makerom)](https://github.com/3DSGuy/Project_CTR)** — CIA packer. Used to wrap the `.cxi` into the installable `UNDERTALE_CN.cia`; `-ignoresign` is kept (unsigned, install via FBI or similar on hardware).
+- **[jmacd / xdelta](https://github.com/jmacd/xdelta-gpl)** — binary diff tool. Step one of the build runs `xdelta3 -d -s <your data.win> patches/pc_to_3ds_ds.xdelta` to produce the 3DS dual-screen data.
+
+#### Other
+
+- **[nothings / stb](https://github.com/nothings/stb)** (public domain / MIT) — `stb_image.h` and `stb_image_write.h` in `third_party/stb/`. `patcher_core.cpp` uses the former to decode the original PNG textures out of the `TXTR` chunk of `data.win` (the original glyph atlases and the battle/save button borders and icons all live there; only `STBI_ONLY_PNG` is compiled in), and the latter to re-encode the synthesized font atlases as PNG back into `TXTR`.
+- **Undertale PSP Port (`Butterscotch Preprocessor`)** — reference for the GUI flow: "user supplies their own legal files, preprocessing happens locally, the tool ships no game assets" comes from this project. The Windows UI in `src/win_gui.cpp` (pick folder → tick outputs → Start → progress) follows it too.
+
+#### Localization
+
+- **百度 Undertale 吧 · 贴吧汉化组 (now 「好人汉化组」)** — all Simplified Chinese text and base Chinese glyphs; see the [Chinese Localization](#chinese-localization) section above.
 
 ### Disclaimer
 
