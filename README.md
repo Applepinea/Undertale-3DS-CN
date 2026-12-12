@@ -10,17 +10,12 @@
 
 本仓库**不包含任何《UNDERTALE》版权文件**（原版资源、贴图、音乐或原始 `data.win`）。运行构建器时，程序会读取你本地的正版 Steam `data.win`（v1.08）与 `mus/` 音乐目录，完成双屏差分、中文字库与战斗按钮合成、文本注入及资源打包，最终输出可安装的 `.cia` 文件或 Luma3DS LayeredFS 补丁。
 
-### 主要特性
+### 快速开始
 
-- **双屏适配**：通过二进制差分补丁将 PC v1.08 转换为 3DS 双屏布局。
-- **动态字库与贴图合成**：保留原版 `data.win` 中的 ASCII 字形与按钮边框/图标，结合开源的缝合像素字体（Fusion Pixel 12px）在构建时动态生成 6 套字库图集与中文战斗/存档按钮（战斗、行动、物品、仁慈、交谈、存档）。
-- **文本汉化与气泡排版修正**：注入全流程简体中文文本，调整了对话框行距与部分小气泡换行，避免文本溢出。
-- **独立图形前端**：Windows 端提供原生 Win32 GUI 程序（参考 Undertale PSP 的 Butterscotch Preprocessor 交互方式），无需额外安装 Python 环境；Linux/macOS 可直接使用 Python CLI 脚本或编译 C++ CLI。
+> **第一次使用？直接照下面五步做即可。** 只用 Windows 图形版的话，不需要装 Python，也不需要编译。
 
-### 使用方法（Windows 图形版）
-
-1. 从 Releases 下载打包好的压缩包并解压（或自行按下方说明编译）。
-2. 确保 `bin/` 目录下已放入 Windows 版工具：`cinnamon-preprocessor.exe`、`3dstool.exe`、`makerom.exe`、`xdelta3.exe`（以及 `config/` 下的配置文件）。
+1. 从 [Releases](https://github.com/Applepinea/Undertale-3DS-CN/releases) 下载 `Undertale3DS_CN_Preprocessor_Win64.zip` 并解压（或自行按下方说明编译）。
+2. 压缩包里已自带 `bin/` 工具链（`cinnamon-preprocessor.exe`、`3dstool.exe`、`makerom.exe`、`xdelta3.exe`）与 `config/`，无需额外准备；只有自行编译时才需要把它们放到 exe 同级目录。
 3. 运行 `Undertale3DS_CN_Preprocessor.exe`。
 4. 选择你的 Steam 正版 `UNDERTALE` 安装目录（包含 `data.win` 与 `mus/`），或单独选择 `data.win`。
 5. 勾选输出格式（`UNDERTALE_CN.cia` 和/或 Luma3DS LayeredFS），点击 **开始构建 (Process)** 等待完成即可。
@@ -35,6 +30,13 @@
 
 - **Citra 模拟器**：将从实机导出的 `dspfirm.cdc` 放入模拟器用户目录的 `sdmc/3ds/dspfirm.cdc`，然后重启游戏即可恢复声音。
 - **3DS 实机**：在自制系统（如 Luma3DS）下运行一次 `DSP1` 工具，导出 `dspfirm.cdc` 到内存卡的 `/3ds/` 目录即可。
+
+### 主要特性
+
+- **双屏适配**：通过二进制差分补丁将 PC v1.08 转换为 3DS 双屏布局。
+- **动态字库与贴图合成**：保留原版 `data.win` 中的 ASCII 字形与按钮边框/图标，结合开源的缝合像素字体（Fusion Pixel 12px）在构建时动态生成 6 套字库图集与中文战斗/存档按钮（战斗、行动、物品、仁慈、交谈、存档）。
+- **文本汉化与气泡排版修正**：注入全流程简体中文文本，调整了对话框行距与部分小气泡换行，避免文本溢出。
+- **独立图形前端**：Windows 端提供原生 Win32 GUI 程序（参考 Undertale PSP 的 Butterscotch Preprocessor 交互方式），无需额外安装 Python 环境；Linux/macOS 可直接使用 Python CLI 脚本或编译 C++ CLI。
 
 ### 从源码编译
 
@@ -159,19 +161,15 @@ A Simplified Chinese + Dual-Screen 3DS preprocessor/builder for *UNDERTALE*, pow
 
 This repository contains **zero copyrighted *UNDERTALE* assets** (no original sprites, audio, or `data.win`). You supply your own legal Steam copy of *UNDERTALE* (v1.08), and the tool patches it locally into a 3DS-ready `.cia` package and/or Luma3DS LayeredFS mod.
 
-### Features
+### Quick Start
 
-- **Dual-Screen Patch**: Applies an `xdelta3` binary diff to convert Steam v1.08 `data.win` to the 3DS dual-screen layout.
-- **Dynamic Font & Button Synthesis**: Preserves original ASCII glyphs and button borders/icons from your own `data.win`, combining them with the open-source Fusion Pixel 12px font at build time to generate 6 CJK font atlases and localized battle/save buttons.
-- **Chinese Localization & Bubble Wrap Fixes**: Injects Simplified Chinese strings and adjusts dialogue line spacing and small speech-bubble wrapping.
-- **Standalone Windows GUI**: Native Win32 GUI (`Undertale3DS_CN_Preprocessor.exe`) modeled after Undertale PSP's *Butterscotch Preprocessor*—no Python installation required on Windows. A Python CLI script is also included for Linux.
+> **First time here? Just follow these five steps.** If you only need the Windows GUI, you do not need Python or a compiler.
 
-### Usage (Windows GUI)
-
-1. Download a release archive (or compile from source and place `cinnamon-preprocessor.exe`, `3dstool.exe`, `makerom.exe`, and `xdelta3.exe` into `bin/`).
-2. Launch `Undertale3DS_CN_Preprocessor.exe`.
-3. Select your Steam *UNDERTALE* folder (containing `data.win` and `mus/`) or pick `data.win` directly.
-4. Choose your output options (`UNDERTALE_CN.cia` and/or Luma3DS LayeredFS) and click **Start (Process)**.
+1. Download `Undertale3DS_CN_Preprocessor_Win64.zip` from [Releases](https://github.com/Applepinea/Undertale-3DS-CN/releases) and unzip it.
+2. The archive already ships the `bin/` toolchain (`cinnamon-preprocessor.exe`, `3dstool.exe`, `makerom.exe`, `xdelta3.exe`) and `config/`, so there is nothing extra to prepare. Only if you compiled from source do you need to place those next to the exe.
+3. Launch `Undertale3DS_CN_Preprocessor.exe`.
+4. Select your Steam *UNDERTALE* folder (containing `data.win` and `mus/`) or pick `data.win` directly.
+5. Choose your output options (`UNDERTALE_CN.cia` and/or Luma3DS LayeredFS) and click **Start (Process)**.
 
 > Note: If you only provide `data.win` without the `mus/` folder, the output will have sound effects but no background music.
 
@@ -183,6 +181,13 @@ When the 3DS cinnamon-runner engine initializes audio (`n3ds_audioCanAttemptNdsp
 
 - **Citra**: copy a `dspfirm.cdc` dumped from real hardware into the emulator's user directory as `sdmc/3ds/dspfirm.cdc`, then restart the game.
 - **Real 3DS**: on custom firmware such as Luma3DS, run the `DSP1` tool once to dump `dspfirm.cdc` into the `/3ds/` folder of your SD card.
+
+### Features
+
+- **Dual-Screen Patch**: Applies an `xdelta3` binary diff to convert Steam v1.08 `data.win` to the 3DS dual-screen layout.
+- **Dynamic Font & Button Synthesis**: Preserves original ASCII glyphs and button borders/icons from your own `data.win`, combining them with the open-source Fusion Pixel 12px font at build time to generate 6 CJK font atlases and localized battle/save buttons.
+- **Chinese Localization & Bubble Wrap Fixes**: Injects Simplified Chinese strings and adjusts dialogue line spacing and small speech-bubble wrapping.
+- **Standalone Windows GUI**: Native Win32 GUI (`Undertale3DS_CN_Preprocessor.exe`) modeled after Undertale PSP's *Butterscotch Preprocessor*—no Python installation required on Windows. A Python CLI script is also included for Linux.
 
 ### Building from Source
 
