@@ -102,6 +102,7 @@ The Simplified Chinese text and base glyphs used by this project come from the *
 
 - **Cinnamon 运行时**（`runtime/`）：来自 [cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)，AGPL-3.0。
 - **第三方字体**：Fusion Pixel 12px 及其上游 Ark Pixel、Cubic 11、Galmuri，均为 SIL Open Font License 1.1，许可证原文见 `fonts/LICENSES/`。
+- **双屏差分补丁**（`patches/pc_to_3ds_ds.xdelta`）：由 **[@casrielasriel](https://github.com/casrielasriel)** 制作，本仓库仅随本构建器一并分发，不对其重新授权。
 - **构建期工具**：`cinnamon-preprocessor`、`3dstool`、`makerom`、`xdelta3` 为上游独立项目，按其各自许可分发，本仓库不重新授权。
 - **《UNDERTALE》游戏资源与中文文本/字库**：版权分别归 Toby Fox 与 Undertale吧_贴吧汉化组（现「好人汉化组」）所有，本项目不主张任何权利，也不分发这些内容。
 
@@ -111,6 +112,7 @@ The Simplified Chinese text and base glyphs used by this project come from the *
 
 - **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)** & **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** & **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)**：3DS/Wii U 原生 GameMaker 运行时、资源预处理器与双屏补丁基础。
 - **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)**：Cinnamon 的上游开源 GameMaker 运行时。
+- **[@casrielasriel](https://github.com/casrielasriel)**：双屏差分补丁 `patches/pc_to_3ds_ds.xdelta` 的作者，本项目 3DS 双屏版的基础。
 - **Undertale PSP Port (`Butterscotch Preprocessor`)**：GUI 构建器交互流程与“用户自备正版文件进行本地预处理”分发思路的参考。
 - **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)**：12px 像素中文字体（SIL OFL 1.1），及其上游字体项目 Ark Pixel、Cubic 11、Galmuri。
 - **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)**：ExeFS / RomFS / CXI 打包工具。
@@ -198,6 +200,7 @@ The project's own code is released under the **GNU Affero General Public License
 
 - **Cinnamon runtime** (`runtime/`): from [cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner), AGPL-3.0.
 - **Bundled fonts**: Fusion Pixel 12px and its upstreams Ark Pixel, Cubic 11 and Galmuri are SIL Open Font License 1.1; see `fonts/LICENSES/`.
+- **Dual-screen patch** (`patches/pc_to_3ds_ds.xdelta`): made by **[@casrielasriel](https://github.com/casrielasriel)**; this repository redistributes it alongside the builder and does not relicense it.
 - **Build-time tools**: `cinnamon-preprocessor`, `3dstool`, `makerom` and `xdelta3` are separate upstream projects distributed under their own terms; this repository does not relicense them.
 - ***UNDERTALE* game assets and the Chinese text/glyphs**: copyright belongs to Toby Fox and to Undertale吧_贴吧汉化组 (now 「好人汉化组」) respectively. This project claims no rights over them and does not distribute them.
 
@@ -205,6 +208,7 @@ The project's own code is released under the **GNU Affero General Public License
 
 - **[Project-Sunshine-Native / cinnamon-runner](https://github.com/Project-Sunshine-Native/cinnamon-runner)**, **[cinnamon-preprocessor](https://github.com/Project-Sunshine-Native/cinnamon-preprocessor)** & **[cinnamon-xdeltas](https://github.com/Project-Sunshine-Native/cinnamon-xdeltas)** — 3DS GameMaker runner, asset preprocessor, and dual-screen patch base.
 - **[ButterscotchRunner / Butterscotch](https://github.com/ButterscotchRunner/Butterscotch)** — Upstream open-source GameMaker runner.
+- **[@casrielasriel](https://github.com/casrielasriel)** — Author of the dual-screen patch `patches/pc_to_3ds_ds.xdelta`, the basis of this 3DS dual-screen build.
 - **Undertale PSP Port (`Butterscotch Preprocessor`)** — UX inspiration for the local user-supplied preprocessing workflow.
 - **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)** — Open-source 12px pixel font (SIL OFL 1.1) and its upstream projects (Ark Pixel, Cubic 11, Galmuri).
 - **[dnasdw / 3dstool](https://github.com/dnasdw/3dstool)**, **[3DSGuy / Project_CTR (makerom)](https://github.com/3DSGuy/Project_CTR)**, **[jmacd / xdelta](https://github.com/jmacd/xdelta-gpl)**, **[nothings / stb](https://github.com/nothings/stb)**.
