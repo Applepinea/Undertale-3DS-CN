@@ -27,20 +27,14 @@
 
 > 若仅传入 `data.win` 而未提供同级 `mus/` 目录，生成的游戏将只包含内置音效，没有背景音乐。
 
-### 3DS 实机运行没有声音怎么办？
+### 运行后没有声音？
 
-**原因**：基于 `libctru` 的 3DS 自制软件（包括 Cinnamon 运行时）使用硬件 DSP 输出音频，实机 SD 卡上必须存在 DSP 固件文件 `sdmc:/3ds/dspfirm.cdc`；如果从未导出过该文件，游戏运行后将**完全静音**（音效和背景音乐都没有）。
+3DS 版 cinnamon-runner 引擎在初始化音频时（`n3ds_audioCanAttemptNdspInit()`）会检查 SD 卡根目录下的 `sdmc:/3ds/dspfirm.cdc`。如果模拟器或实机中缺少这个 DSP 固件文件，引擎会直接关闭 NDSP 音频输出，导致全程静音。
 
-**解决方法（二选一）**：
+**解决方法**：
 
-1. **通过 Luma3DS Rosalina 菜单导出（推荐）**
-   - 在 3DS 主界面按 `L + 十字键下 + SELECT` 打开 Rosalina 菜单。
-   - 进入 `Miscellaneous options...`（杂项设置）。
-   - 选择 `Dump DSP firmware`（导出 DSP 固件），完成后即可在 `sdmc:/3ds/dspfirm.cdc` 生成固件文件。
-2. **通过 DSP1 工具导出**
-   - 运行自制软件 `DSP1`（`.3dsx` 或 `.cia`），按提示一键导出即可自动生成 `sdmc:/3ds/dspfirm.cdc` 并退出。
-
-导出一次后对所有 3DS 自制软件永久生效，无需每次重新导出。
+- **Citra 模拟器**：将从实机导出的 `dspfirm.cdc` 放入模拟器用户目录的 `sdmc/3ds/dspfirm.cdc`，然后重启游戏即可恢复声音。
+- **3DS 实机**：在自制系统（如 Luma3DS）下运行一次 `DSP1` 工具，导出 `dspfirm.cdc` 到内存卡的 `/3ds/` 目录即可。
 
 ### 从源码编译
 
@@ -181,20 +175,14 @@ This repository contains **zero copyrighted *UNDERTALE* assets** (no original sp
 
 > Note: If you only provide `data.win` without the `mus/` folder, the output will have sound effects but no background music.
 
-### No sound on a real 3DS?
+### No sound after launching?
 
-**Cause**: `libctru`-based homebrew on 3DS (the Cinnamon runtime included) plays audio through the hardware DSP, and the console needs a DSP firmware dump at `sdmc:/3ds/dspfirm.cdc`. If that file has never been dumped, the game runs **completely silent** — no sound effects and no background music.
+When the 3DS cinnamon-runner engine initializes audio (`n3ds_audioCanAttemptNdspInit()`), it checks for `sdmc:/3ds/dspfirm.cdc` on the SD card. If that DSP firmware file is missing — on an emulator or on real hardware — the engine disables NDSP audio output entirely, and the game stays silent.
 
-**Fix (either one)**:
+**How to fix it**:
 
-1. **Dump it from the Luma3DS Rosalina menu (recommended)**
-   - On the HOME menu, press `L + D-Pad Down + SELECT` to open the Rosalina menu.
-   - Go to `Miscellaneous options...`.
-   - Choose `Dump DSP firmware`; the dump is written to `sdmc:/3ds/dspfirm.cdc`.
-2. **Dump it with the DSP1 tool**
-   - Run the `DSP1` homebrew (`.3dsx` or `.cia`) and follow its one-button prompt; it writes `sdmc:/3ds/dspfirm.cdc` and exits.
-
-The dump is a one-time step: once `dspfirm.cdc` exists it works for every 3DS homebrew app, so you never need to repeat it.
+- **Citra**: copy a `dspfirm.cdc` dumped from real hardware into the emulator's user directory as `sdmc/3ds/dspfirm.cdc`, then restart the game.
+- **Real 3DS**: on custom firmware such as Luma3DS, run the `DSP1` tool once to dump `dspfirm.cdc` into the `/3ds/` folder of your SD card.
 
 ### Building from Source
 
