@@ -2,10 +2,10 @@
 """
 UNDERTALE 3DS Simplified Chinese + Dual-Screen Builder (Copyright-Free)
 
-Takes an official PC UNDERTALE installation directory (or data.win),
+Takes an official PC UNDERTALE installation directory,
 applies the dual-screen binary diff patch, injects Simplified Chinese
-translations and the bundled open-source font atlases, then compiles via
-cinnamon-preprocessor
+translations, open-source Fusion Pixel 12px fonts, and dynamically
+localized battle buttons, then compiles via cinnamon-preprocessor
 and packages an installable 3DS .cia (and optional Luma3DS LayeredFS).
 
 Contains ZERO copyrighted UNDERTALE assets.
@@ -30,7 +30,8 @@ except ImportError:
 EXPECTED_PC_SHA256 = "b718f8223a5bb31979ffeed10be6140c857b882fc0d0462b89d6287ae38c81c7"
 TITLE_ID = "00040000055D7400"
 
-ROOT = Path(__file__).resolve().parent.parent
+_HERE = Path(__file__).resolve().parent
+ROOT = _HERE if (_HERE / "patches").is_dir() else _HERE.parent
 BIN_DIR = ROOT / "bin"
 FONTS_DIR = ROOT / "fonts"
 PATCHES_DIR = ROOT / "patches"
@@ -45,9 +46,13 @@ BDF_PATHS = [
 
 
 def tool_path(name: str) -> Path:
-    """Resolve a bundled tool, tolerating the .exe suffix on Windows."""
     direct = BIN_DIR / name
     if direct.exists():
+        if os.name != "nt" and not os.access(direct, os.X_OK):
+            try:
+                os.chmod(direct, direct.stat().st_mode | 0o755)
+            except OSError:
+                pass
         return direct
     if os.name == "nt":
         for cand in (BIN_DIR / (name + ".exe"), BIN_DIR / (name + ".EXE")):
@@ -60,10 +65,6 @@ def require_tool(name: str) -> Path:
     p = tool_path(name)
     if not p.exists():
         print(f"ERROR: 缺少构建工具 {p.name}，请确认它位于 {BIN_DIR}", file=sys.stderr)
-        print(f"       （发布包中的 bin/ 已自带该工具；自行从源码构建时需手动放入）", file=sys.stderr)
-        sys.exit(1)
-    if os.name != "nt" and not os.access(p, os.X_OK):
-        print(f"ERROR: {p} 没有可执行权限。请运行: chmod +x {p}", file=sys.stderr)
         sys.exit(1)
     return p
 
@@ -177,6 +178,161 @@ def get_txtr_image(data: bytes, cmap: dict, txtr_idx: int) -> Image.Image:
     return Image.open(io.BytesIO(data[off:end])).convert("RGBA")
 
 
+def encode_png_deterministic(img: Image.Image) -> bytes:
+    """Deterministic RGBA PNG encoder shared with the C++ core.
+
+    Uses PNG Up filter (type 2) and a fixed-Huffman DEFLATE stream with
+    8-step hash-chain LZ77 + distance-1 RLE fast path. Python and C++ emit
+    the exact same bit stream so both builders produce byte-identical PNGs.
+    """
+    import bisect
+    import zlib
+    w, h = img.size
+    raw = img.convert("RGBA").tobytes()
+    stride = w * 4
+    data = bytearray()
+    zero_row = b"\x00" * stride
+    prev_row = zero_row
+    for y in range(h):
+        row = raw[y * stride:(y + 1) * stride]
+        data.append(2)
+        if row == prev_row:
+            data.extend(zero_row)
+        else:
+            data.extend((row[k] - prev_row[k]) & 0xFF for k in range(stride))
+        prev_row = row
+
+    def revbits(v, n):
+        r = 0
+        for _ in range(n):
+            r = (r << 1) | (v & 1)
+            v >>= 1
+        return r
+
+    LIT_CODES = []
+    for sym in range(288):
+        if sym <= 143:
+            code, bits = 0x30 + sym, 8
+        elif sym <= 255:
+            code, bits = 0x190 + (sym - 144), 9
+        elif sym <= 279:
+            code, bits = sym - 256, 7
+        else:
+            code, bits = 0xC0 + (sym - 280), 8
+        LIT_CODES.append((revbits(code, bits), bits))
+    DIST_CODES = [(revbits(k, 5), 5) for k in range(30)]
+
+    LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+                35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+    LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+                 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+    DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+                 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+    DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+                  7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+    LEN_LUT = [0] * 259
+    for idx, base in enumerate(LEN_BASE):
+        nxt = LEN_BASE[idx + 1] if idx + 1 < len(LEN_BASE) else 259
+        for l in range(base, nxt):
+            LEN_LUT[l] = idx
+
+    buf = bytearray()
+    cur = 0
+    nbits = 0
+
+    def write(val, nb):
+        nonlocal cur, nbits
+        cur |= (val << nbits)
+        nbits += nb
+        while nbits >= 8:
+            buf.append(cur & 0xFF)
+            cur >>= 8
+            nbits -= 8
+
+    write(1, 1)   # BFINAL
+    write(1, 2)   # BTYPE=01 fixed Huffman
+
+    n = len(data)
+    head = [-1] * 65536
+    prev_link = [-1] * 32768
+    i = 0
+    while i < n:
+        b = data[i]
+        if i + 3 < n and data[i + 1] == b and data[i + 2] == b and data[i + 3] == b:
+            c, nb = LIT_CODES[b]
+            write(c, nb)
+            i += 1
+            while i + 2 < n and data[i] == b and data[i + 1] == b and data[i + 2] == b:
+                l = 3
+                limit = min(258, n - i)
+                while l < limit and data[i + l] == b:
+                    l += 1
+                lidx = LEN_LUT[l]
+                c, nb = LIT_CODES[257 + lidx]
+                write(c, nb)
+                if LEN_EXTRA[lidx]:
+                    write(l - LEN_BASE[lidx], LEN_EXTRA[lidx])
+                write(0, 5)
+                i += l
+            continue
+        if i + 2 < n:
+            hval = ((b << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) & 0xFFFF
+            p = head[hval]
+            prev_link[i & 32767] = p
+            head[hval] = i
+            best_len = 2
+            best_dist = 0
+            limit = min(258, n - i)
+            steps = 0
+            while p >= 0 and (i - p) < 32768 and steps < 8:
+                if data[p] == b and data[p + 1] == data[i + 1] and data[p + 2] == data[i + 2]:
+                    mlen = 3
+                    while mlen < limit and data[p + mlen] == data[i + mlen]:
+                        mlen += 1
+                    if mlen > best_len:
+                        best_len = mlen
+                        best_dist = i - p
+                        if best_len == limit:
+                            break
+                p = prev_link[p & 32767]
+                steps += 1
+            if best_len >= 3:
+                lidx = LEN_LUT[best_len]
+                c, nb = LIT_CODES[257 + lidx]
+                write(c, nb)
+                if LEN_EXTRA[lidx]:
+                    write(best_len - LEN_BASE[lidx], LEN_EXTRA[lidx])
+                didx = bisect.bisect_right(DIST_BASE, best_dist) - 1
+                dc, dnb = DIST_CODES[didx]
+                write(dc, dnb)
+                if DIST_EXTRA[didx]:
+                    write(best_dist - DIST_BASE[didx], DIST_EXTRA[didx])
+                i += best_len
+                continue
+        c, nb = LIT_CODES[b]
+        write(c, nb)
+        i += 1
+
+    c, nb = LIT_CODES[256]
+    write(c, nb)
+    if nbits:
+        buf.append(cur & 0xFF)
+    deflate = bytes(buf)
+
+    ad = zlib.adler32(data) & 0xFFFFFFFF
+    zstream = b"\x78\x01" + deflate + ad.to_bytes(4, "big")
+
+    def chunk(tag, payload):
+        return (len(payload).to_bytes(4, "big") + tag + payload +
+                zlib.crc32(tag + payload).to_bytes(4, "big"))
+
+    ihdr = (w.to_bytes(4, "big") + h.to_bytes(4, "big") +
+            bytes([8, 6, 0, 0, 0]))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+            chunk(b"IDAT", zstream) + chunk(b"IEND", b""))
+
+
 def build_font_sheet(
     fi: int,
     codes: list,
@@ -202,9 +358,7 @@ def build_font_sheet(
         scale = 1
         sheet_w, sheet_h = 4096, 256
         line_h, baseline = 16, 12
-        # Carry over the original ASCII glyphs here as well: this font's space is
-        # 9px wide, and regenerating it from the BDF yields 4px and squashes spacing.
-        use_orig_ascii = True
+        use_orig_ascii = False
     elif fi == 2:
         scale = 1
         sheet_w, sheet_h = 4096, 256
@@ -232,7 +386,32 @@ def build_font_sheet(
     px_x, px_y = 2, 2
     glyph_records = []
 
+    # Keep the original ASCII glyphs at their original atlas coordinates and
+    # only pack newly added CJK glyphs into the remaining free space.
+    placed_ascii = set()
+    ascii_bottom = 0
+    if use_orig_ascii and orig_sheet_img is not None and orig_tpag is not None:
+        for ch in sorted(orig_ascii_glyphs):
+            if ch > 0x7F or ch not in codes:
+                continue
+            ox, oy, ow, oh, oshift, ooff = orig_ascii_glyphs[ch]
+            if ow <= 0 or oh <= 0:
+                continue
+            if ox + ow > sheet_w or oy + oh > sheet_h:
+                continue
+            sx, sy = orig_tpag[0], orig_tpag[1]
+            bmp = orig_sheet_img.crop((sx + ox, sy + oy, sx + ox + ow, sy + oy + oh))
+            atlas.paste(bmp, (ox, oy))
+            glyph_records.append((ch, ox, oy, ow, oh, oshift, ooff))
+            placed_ascii.add(ch)
+            ascii_bottom = max(ascii_bottom, oy + oh)
+    if placed_ascii:
+        px_x = 2
+        px_y = ascii_bottom + 2
+
     for ch in codes:
+        if ch in placed_ascii:
+            continue
         g_img = None
         shift = 12 * scale
         off_x = 0
@@ -307,9 +486,8 @@ def build_font_sheet(
         glyph_records.append((ch, px_x, px_y, gw, gh, shift, off_x))
         px_x += gw + 2
 
-    buf = io.BytesIO()
-    atlas.save(buf, format="PNG", optimize=True)
-    return sheet_w, sheet_h, buf.getvalue(), glyph_records
+    png_bytes = encode_png_deterministic(atlas)
+    return sheet_w, sheet_h, png_bytes, glyph_records
 
 
 def render_cn_button(orig_im: Image.Image, label: str, bdf_map: dict, is_large: bool) -> Image.Image:
@@ -382,28 +560,17 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     for lbl in ("战斗", "行动", "物品", "仁慈", "交谈", "存档"):
         for c in lbl:
             all_codes.add(ord(c))
-    # Printable ASCII must always be present: the game's own fonts have glyphs at
-    # U+0020..U+007E, and dropping them (e.g. the space) breaks word spacing.
-    all_codes.update(range(0x20, 0x7F))
 
     bdf_map = load_bdf_glyphs(BDF_PATHS, all_codes)
     bdf_map[0x5427] = make_custom_ba()
 
-    # Optional last-resort font for codepoints absent from the bundled BDF files.
-    # Only a few stray codes hit this; when the font is missing those glyphs are
-    # simply left blank rather than aborting the build.
-    fallback_font_path = os.environ.get("UT3DS_CN_FALLBACK_FONT", "")
-    if not fallback_font_path:
-        for _cand in (
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-            "/System/Library/Fonts/PingFang.ttc",
-            "C:/Windows/Fonts/msyh.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-        ):
-            if os.path.exists(_cand):
-                fallback_font_path = _cand
-                break
+    fallback_candidates = [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+    ]
+    fallback_font_path = next((c for c in fallback_candidates if os.path.exists(c)), "")
 
     # Build 6 font sheets
     en_font_indices = [1, 2, 4, 5, 8, 9]
@@ -411,46 +578,137 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     f_cnt = struct.unpack_from("<I", d_en, f_off)[0]
     en_font_ptrs = list(struct.unpack_from(f"<{f_cnt}I", d_en, f_off + 4))
 
-    # Use the packaged Tieba font atlases verbatim.
-    #
-    # The reference build ships six pre-rendered 4096px atlases whose glyph
-    # bitmaps cannot be reproduced by any BDF/vector rasterisation we have, so
-    # we consume them as data instead of synthesising them. Their metadata is
-    # likewise taken from the pack, which guarantees the glyph table matches.
-    pack_meta = None
-    PACK_DIR = ROOT / "fonts" / "tieba"
-    PACK_META = PACK_DIR / "font_metadata.json"
-    if PACK_META.exists():
-        with open(PACK_META, "r", encoding="utf-8") as f:
-            pack_meta = json.load(f)
-        print("Using packaged Tieba font atlases (exact glyph bitmaps)")
-
-    if pack_meta is None:
-        raise SystemExit("ERROR: 缺少 fonts/tieba/font_metadata.json，无法生成与参考版一致的字库。")
-
-    font_outputs = []  # (w, h, png_bytes, glyph_records, sx_val, sy_val)
+    txtr_cache = {}
+    font_outputs = []  # list of (w, h, png_bytes, glyph_records, sx, sy)
     for fi in en_font_indices:
-        entry = pack_meta[str(fi)]
-        png_path = PACK_DIR / entry["png"]
-        if not png_path.exists():
-            raise SystemExit(f"ERROR: 缺少字库贴图 {png_path}")
-        png_bytes = png_path.read_bytes()
-        grecords = [tuple(g) for g in entry["glyphs"]]
-        sx_val = struct.unpack("<I", struct.pack("<f", entry["scale_x"]))[0]
-        sy_val = struct.unpack("<I", struct.pack("<f", entry["scale_y"]))[0]
-        font_outputs.append((entry["width"], entry["height"], png_bytes, grecords, sx_val, sy_val))
+        fp = en_font_ptrs[fi]
+        en_u = struct.unpack_from("<12I", d_en, fp)
+        orig_gcnt = en_u[11]
+        orig_gptrs = struct.unpack_from(f"<{orig_gcnt}I", d_en, fp + 48)
+        orig_ascii = {}
+        for gp in orig_gptrs:
+            ch, x, y, w, h, shift, off = struct.unpack_from("<HHHHHhh", d_en, gp)
+            if ch <= 0x7F:
+                orig_ascii[ch] = (x, y, w, h, shift, off)
 
-    bt_updated = 0
-    extra_pngs = [(w, h, pb) for w, h, pb, _, _, _ in font_outputs]
+        tpag_ptr = en_u[7]
+        tp = struct.unpack_from("<11H", d_en, tpag_ptr)
+        stid = tp[10]
+        if stid not in txtr_cache:
+            txtr_cache[stid] = get_txtr_image(d_en, cmap_en, stid)
+
+        cinfo = charsets[str(fi)]
+        codes_set = {c for c in cinfo["codes"] if c != 0}
+        codes_set.add(0x20)
+        codes_set.add(0x21)
+        if fi == 5:
+            codes_set.discard(0x00C0)
+        fixed_codes = sorted(codes_set)
+        sw, sh, png_bytes, grecords = build_font_sheet(
+            fi, fixed_codes, bdf_map, orig_ascii, txtr_cache[stid], tp, fallback_font_path
+        )
+        sx_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sx"]))[0]
+        sy_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sy"]))[0]
+        font_outputs.append((sw, sh, png_bytes, grecords, sx_val, sy_val))
+
+    # Build dynamically localized battle button sprites onto a 512x512 atlas
+    bt_labels = {
+        "spr_fightbt": ("战斗", False),
+        "spr_fightbt_hollow": ("战斗", False),
+        "spr_fightbt_center": ("战斗", True),
+        "spr_actbt_center": ("行动", False),
+        "spr_actbt_center_hole": ("行动", False),
+        "spr_talkbt": ("交谈", True),
+        "spr_talkbt_hollow": ("交谈", True),
+        "spr_itembt": ("物品", False),
+        "spr_itembt_hollow": ("物品", False),
+        "spr_sparebt": ("仁慈", False),
+        "spr_sparebt_bandage": ("仁慈", True),
+        "spr_mercybutton_normal": ("仁慈", False),
+        "spr_savebt": ("存档", False),
+    }
 
     txtr_off, txtr_sz = cmap_en["TXTR"]
     en_txtr_cnt = struct.unpack_from("<I", d_en, txtr_off)[0]
+
+    so, _ = cmap_en["SPRT"]
+    sc = struct.unpack_from("<I", d_en, so)[0]
+    sp = struct.unpack_from(f"<{sc}I", d_en, so + 4)
+
+    bt_atlas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    bt_txtr_id = en_txtr_cnt + len(font_outputs)
+    bx, by, row_h = 2, 2, 0
+    bt_updated = 0
+
+    for p in sp:
+        np = struct.unpack_from("<I", d_en, p)[0]
+        ln = struct.unpack_from("<I", d_en, np - 4)[0]
+        nm = d_en[np:np + ln].decode("utf-8", "replace")
+        if nm not in bt_labels:
+            continue
+        label, is_large = bt_labels[nm]
+        for off in range(44, 80, 4):
+            cnt = struct.unpack_from("<I", d_en, p + off)[0]
+            if 1 <= cnt <= 20:
+                ptrs = struct.unpack_from(f"<{cnt}I", d_en, p + off + 4)
+                if all(cmap_en["TPAG"][0] <= tp < cmap_en["TPAG"][0] + cmap_en["TPAG"][1] for tp in ptrs):
+                    for etp in ptrs:
+                        sx, sy, sw, sh, _, _, _, _, _, _, stid = struct.unpack_from("<11H", d_en, etp)
+                        if stid not in txtr_cache:
+                            txtr_cache[stid] = get_txtr_image(d_en, cmap_en, stid)
+                        orig_crop = txtr_cache[stid].crop((sx, sy, sx + sw, sy + sh))
+                        cn_crop = render_cn_button(orig_crop, label, bdf_map, is_large)
+                        if bx + sw + 2 > 512:
+                            bx = 2
+                            by += row_h + 2
+                            row_h = 0
+                        bt_atlas.paste(cn_crop, (bx, by))
+                        struct.pack_into("<11H", d_en, etp, bx, by, sw, sh, 0, 0, sw, sh, sw, sh, bt_txtr_id)
+                        bx += sw + 2
+                        row_h = max(row_h, sh)
+                        bt_updated += 1
+                    break
+
+    bt_png = encode_png_deterministic(bt_atlas)
+    extra_pngs = [(sw, sh, pb) for sw, sh, pb, _, _, _ in font_outputs] + [(512, 512, bt_png)]
+    print(f"Generated 6 font sheets + {bt_updated} localized battle button frames")
+
+    v10_font_override = None
+    v10_tpag_overrides = []
+    v10_assets_path = RUNTIME_DIR / "v10_assets.bin"
+    if v10_assets_path.is_file():
+        with open(v10_assets_path, "rb") as vf:
+            vdata = vf.read()
+        if vdata[:4] == b"UTV1":
+            vpos = 4
+            flen = struct.unpack_from("<I", vdata, vpos)[0]; vpos += 4
+            v10_font_override = vdata[vpos:vpos + flen]; vpos += flen
+            tcnt = struct.unpack_from("<I", vdata, vpos)[0]; vpos += 4
+            for _ in range(tcnt):
+                tidx = struct.unpack_from("<I", vdata, vpos)[0]; vpos += 4
+                v10_tpag_overrides.append((tidx, vdata[vpos:vpos + 22])); vpos += 22
+            xcnt = struct.unpack_from("<I", vdata, vpos)[0]; vpos += 4
+            for _ in range(xcnt):
+                xidx, xlen = struct.unpack_from("<II", vdata, vpos); vpos += 8
+                xpng = vdata[vpos:vpos + xlen]; vpos += xlen
+                rel_idx = xidx - en_txtr_cnt
+                if 0 <= rel_idx < len(extra_pngs):
+                    ew, eh, _ = extra_pngs[rel_idx]
+                    extra_pngs[rel_idx] = (ew, eh, xpng)
 
     # Update FONT TPAGs in-place
     for k, fi in enumerate(en_font_indices):
         tp_off = struct.unpack_from("<I", d_en, en_font_ptrs[fi] + 28)[0]
         w, h, _ = extra_pngs[k]
         struct.pack_into("<11H", d_en, tp_off, 0, 0, w, h, 0, 0, w, h, w, h, en_txtr_cnt + k)
+
+    if v10_tpag_overrides:
+        tp_off_c, _ = cmap_en["TPAG"]
+        tp_cnt = struct.unpack_from("<I", d_en, tp_off_c)[0]
+        for tidx, tbytes in v10_tpag_overrides:
+            if 0 <= tidx < tp_cnt:
+                tptr = struct.unpack_from("<I", d_en, tp_off_c + 4 + tidx * 4)[0]
+                d_en[tptr:tptr + 22] = tbytes
 
     # Build extra_font_blob
     extra_font_blob = bytearray()
@@ -467,15 +725,15 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
         new_fp = extra_font_base + len(extra_font_blob)
         struct.pack_into("<I", d_en, f_off + 4 + fi * 4, new_fp)
 
-        pack_entry = pack_meta[str(fi)]
+        cinfo = charsets[str(fi)]
         hdr = [
             en_u[0], en_u[1],
-            pack_entry["em_size"], pack_entry["bold"], pack_entry["italic"],
-            pack_entry["range_start"],
-            pack_entry["range_end"],
+            cinfo["em"], en_u[3], en_u[4],
+            en_u[5],
+            0xFF5E,
             en_u[7],
             sx_val, sy_val,
-            0,
+            en_u[10],
             glyph_cnt,
         ]
         extra_font_blob.extend(struct.pack("<12I", *hdr))
@@ -654,10 +912,6 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
         p = struct.unpack_from("<I", orig_strg_bytes, 4 + i * 4)[0]
         struct.pack_into("<I", orig_strg_bytes, 4 + i * 4, p + delta_font)
 
-    # Appended strings use the reference layout: u32 byte length, UTF-8
-    # payload, one NUL terminator, then zero padding to 4-byte alignment.
-    # Iterate in the JSON's insertion order, which matches the reference
-    # build's append order byte-for-byte.
     for idx_str, cn_text in trans_map.items():
         idx = int(idx_str)
         b = cn_text.encode("utf-8")
@@ -728,7 +982,51 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     out.extend(b"STRG"); out.extend(struct.pack("<I", new_strg_sz)); out.extend(orig_strg_bytes)
     out.extend(b"TXTR"); out.extend(struct.pack("<I", new_txtr_sz)); out.extend(new_txtr_buf)
     out.extend(b"AUDO"); out.extend(struct.pack("<I", audo_sz)); out.extend(new_audo_buf)
+    if v10_font_override is not None and len(v10_font_override) == f_sz + delta_font:
+        out[f_off:f_off + len(v10_font_override)] = v10_font_override
     struct.pack_into("<I", out, 4, len(out) - 8)
+
+    # Patch SCR_TEXTTYPE fnt_plain spacing & vspacing
+    pos = 8
+    code_off = 0
+    while pos < len(out):
+        tag = out[pos:pos + 4]
+        sz = struct.unpack_from("<I", out, pos + 4)[0]
+        if tag == b"CODE":
+            code_off = pos + 8
+            break
+        pos += 8 + sz
+
+    c_cnt = struct.unpack_from("<I", out, code_off)[0]
+    c_ptrs = struct.unpack_from(f"<{c_cnt}I", out, code_off + 4)
+    for cp in c_ptrs:
+        cu = struct.unpack_from("<5I", out, cp)
+        cln = struct.unpack_from("<I", out, cu[0] - 4)[0]
+        cname = out[cu[0]:cu[0] + cln].decode("utf-8", "replace")
+        if cname == "gml_Script_SCR_TEXTTYPE":
+            rel = struct.unpack_from("<i", out, cp + 12)[0]
+            bc = cp + 12 + rel
+            end = bc + cu[1]
+            patched = 0
+            for p in range(bc + 100, end - 16, 4):
+                i0 = struct.unpack_from("<I", out, p)[0]
+                i8 = struct.unpack_from("<I", out, p + 8)[0]
+                if ((i0 >> 24) == 0x84 and (i0 & 0xFFFF) == 4 and
+                        (i8 >> 24) == 0x84 and (i8 & 0xFFFF) == 135):
+                    back = []
+                    for q in range(p - 104, p, 4):
+                        iq = struct.unpack_from("<I", out, q)[0]
+                        if (iq >> 24) == 0x84:
+                            back.append((q, struct.unpack_from("<h", out, q)[0]))
+                    if len(back) >= 3:
+                        vsp_off, vsp = back[1]
+                        sp_off, sp_v = back[2]
+                        if vsp in (18, 20) and sp_v in (8, 9, 10, 11):
+                            struct.pack_into("<h", out, vsp_off, 22)
+                            struct.pack_into("<h", out, sp_off, 10)
+                            patched += 1
+            print(f"Patched SCR_TEXTTYPE blocks: {patched}")
+            break
 
     with open(out_data_path, "wb") as f:
         f.write(out)
@@ -739,36 +1037,26 @@ def main():
     parser = argparse.ArgumentParser(
         description="Build a Simplified Chinese + Dual-Screen 3DS CIA from official PC UNDERTALE files."
     )
-    parser.add_argument("input", help="Path to official PC UNDERTALE folder or data.win")
+    parser.add_argument("input", help="Path to official PC UNDERTALE game folder (containing data.win)")
     parser.add_argument("-o", "--output", default="./output", help="Output directory (default: ./output)")
     parser.add_argument("--layeredfs", action="store_true", help="Also generate Luma3DS LayeredFS folder")
     parser.add_argument("--no-cia", action="store_true", help="Skip CIA build (only output romfs / LayeredFS)")
     args = parser.parse_args()
 
-    xdelta_bin = tool_path("xdelta3")
-    if not xdelta_bin.exists():
-        found = shutil.which("xdelta3")
-        if not found:
-            print("ERROR: 未找到 xdelta3。", file=sys.stderr)
-            print("       发布包的 bin/ 中若没有 xdelta3，请先安装：", file=sys.stderr)
-            print("         Debian/Ubuntu: sudo apt install xdelta3", file=sys.stderr)
-            print("         Fedora:        sudo dnf install xdelta", file=sys.stderr)
-            print("         macOS:         brew install xdelta", file=sys.stderr)
-            sys.exit(1)
-        xdelta_bin = Path(found)
-    xdelta_bin = str(xdelta_bin)
+    xdelta_bin = shutil.which("xdelta3")
+    if not xdelta_bin:
+        print("ERROR: xdelta3 not found in PATH. Install xdelta3 first.", file=sys.stderr)
+        sys.exit(1)
 
     in_path = Path(args.input).resolve()
-    if in_path.is_dir():
-        pc_data = in_path / "data.win"
-        pc_dir = in_path
-    else:
-        pc_data = in_path
-        pc_dir = in_path.parent
+    if not in_path.is_dir():
+        print(f"ERROR: 请提供正版 UNDERTALE 游戏目录（不支持单独传入文件）: {in_path}", file=sys.stderr)
+        sys.exit(1)
+    pc_dir = in_path
+    pc_data = in_path / "data.win"
 
     if not pc_data.exists():
-        print(f"ERROR: 未找到 data.win —— {pc_data}", file=sys.stderr)
-        print("       请传入正版 Steam 版 UNDERTALE 安装目录，或直接传入 data.win 文件。", file=sys.stderr)
+        print(f"ERROR: data.win not found at {pc_data}", file=sys.stderr)
         sys.exit(1)
 
     digest = sha256_file(pc_data)
@@ -794,32 +1082,21 @@ def main():
         print("[2/4] Injecting Simplified Chinese text, Fusion Pixel fonts & battle buttons...")
         patch_data_win(ds_data, cn_data)
 
-        # Collect the PC music so cinnamon-preprocessor can encode streamed.bin.
-        #
-        # IMPORTANT: Steam's UNDERTALE does NOT use a mus/ subfolder -- it keeps all
-        # 208 mus_*.ogg tracks directly in the game root, next to data.win. Older
-        # builds and some repacks do use mus/. Detect both, otherwise a normal
-        # Steam install silently ships without any background music.
-        link = cn_data_dir / "mus"
+        # Collect PC music (.ogg/.wav) from both pc_dir/mus/ and pc_dir root (Steam layout)
         music_sources = []
         if (pc_dir / "mus").is_dir():
-            music_sources.append(pc_dir / "mus")
-        if pc_dir.is_dir():
-            for entry in pc_dir.iterdir():
-                if entry.is_file() and entry.suffix.lower() in (".ogg", ".wav"):
-                    music_sources.append(entry)
+            for f in sorted((pc_dir / "mus").iterdir()):
+                if f.is_file() and f.suffix.lower() in (".ogg", ".wav"):
+                    music_sources.append(f)
+        for f in sorted(pc_dir.iterdir()):
+            if f.is_file() and f.suffix.lower() in (".ogg", ".wav"):
+                music_sources.append(f)
         has_mus = bool(music_sources)
-
         if has_mus:
-            # Flatten everything into cn_in/mus/, the layout the preprocessor reads.
-            link.mkdir(parents=True, exist_ok=True)
-            for src in music_sources:
-                if src.is_dir():
-                    for f in src.iterdir():
-                        if f.is_file():
-                            shutil.copy2(f, link / f.name)
-                else:
-                    shutil.copy2(src, link / src.name)
+            mus_dst = cn_data_dir / "mus"
+            mus_dst.mkdir(parents=True, exist_ok=True)
+            for mf in music_sources:
+                shutil.copy2(mf, mus_dst / mf.name)
 
         print("[3/4] Compiling 3DS assets via cinnamon-preprocessor...")
         romfs_dir = tmp_dir / "romfs"
@@ -828,15 +1105,14 @@ def main():
             preproc_cmd.append("--music-adpcm")
         subprocess.run(preproc_cmd, check=True)
 
-        # Copy open-source debugTinyFont.t3x and user's credits.txt / options.ini
+        # Copy 3DS runtime graphics and remove unused PC leftover files
         (romfs_dir / "gfx").mkdir(exist_ok=True)
         shutil.copy2(RUNTIME_DIR / "debugTinyFont.t3x", romfs_dir / "gfx" / "debugTinyFont.t3x")
-        if (pc_dir / "credits.txt").exists():
-            shutil.copy2(pc_dir / "credits.txt", romfs_dir / "credits.txt")
-        if (pc_dir / "options.ini").exists():
-            shutil.copy2(pc_dir / "options.ini", romfs_dir / "options.ini")
-        else:
-            (romfs_dir / "options.ini").write_text("[Windows]\r\nCreateTexturesOnDemand=0\r\n", encoding="utf-8")
+        shutil.copy2(RUNTIME_DIR / "loadingDog.t3x", romfs_dir / "gfx" / "loadingDog.t3x")
+        for unused_name in ("credits.txt", "options.ini", "splash.png"):
+            unused_p = romfs_dir / unused_name
+            if unused_p.exists():
+                unused_p.unlink()
 
         if args.layeredfs or args.no_cia:
             lfs_romfs = out_dir / "luma" / "titles" / TITLE_ID / "romfs"
@@ -852,17 +1128,17 @@ def main():
             exefs_dir.mkdir()
             shutil.copy2(RUNTIME_DIR / "code.bin", exefs_dir / "code.bin")
             shutil.copy2(RUNTIME_DIR / "icon.icn", exefs_dir / "icon.icn")
+            shutil.copy2(RUNTIME_DIR / "banner.bnr", exefs_dir / "banner.bnr")
 
             exefs_bin = tmp_dir / "exefs.bin"
             romfs_bin = tmp_dir / "romfs.bin"
             cxi_bin = tmp_dir / "undertale_cn.cxi"
             cia_out = out_dir / "UNDERTALE_CN.cia"
 
-            dstool = str(require_tool("3dstool"))
-            subprocess.run([dstool, "-cvtf", "exefs", str(exefs_bin), "--header", str(RUNTIME_DIR / "exefs_hdr.bin"), "--exefs-dir", str(exefs_dir)], check=True)
-            subprocess.run([dstool, "-cvtf", "romfs", str(romfs_bin), "--romfs-dir", str(romfs_dir)], check=True)
+            subprocess.run([str(require_tool("3dstool")), "-cvtf", "exefs", str(exefs_bin), "--header", str(RUNTIME_DIR / "exefs_hdr.bin"), "--exefs-dir", str(exefs_dir)], check=True)
+            subprocess.run([str(require_tool("3dstool")), "-cvtf", "romfs", str(romfs_bin), "--romfs-dir", str(romfs_dir)], check=True)
             subprocess.run([
-                dstool, "-cvtf", "cxi", str(cxi_bin),
+                str(require_tool("3dstool")), "-cvtf", "cxi", str(cxi_bin),
                 "--header", str(RUNTIME_DIR / "ncch.bin"),
                 "--exh", str(RUNTIME_DIR / "exh.bin"),
                 "--logo", str(RUNTIME_DIR / "logo.bin"),
