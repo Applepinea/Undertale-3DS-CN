@@ -7,26 +7,14 @@
 #include <fstream>
 #include <map>
 #include <set>
-#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#include "stb_image.h"
-
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
 
 namespace {
 
 inline uint16_t rd_u16(const std::vector<uint8_t>& b, size_t off) {
     return uint16_t(b[off]) | (uint16_t(b[off + 1]) << 8);
-}
-
-inline int16_t rd_i16(const std::vector<uint8_t>& b, size_t off) {
-    return static_cast<int16_t>(rd_u16(b, off));
 }
 
 inline uint32_t rd_u32(const std::vector<uint8_t>& b, size_t off) {
@@ -41,10 +29,6 @@ inline int32_t rd_i32(const std::vector<uint8_t>& b, size_t off) {
 inline void wr_u16(std::vector<uint8_t>& b, size_t off, uint16_t v) {
     b[off] = uint8_t(v & 0xFF);
     b[off + 1] = uint8_t((v >> 8) & 0xFF);
-}
-
-inline void wr_i16(std::vector<uint8_t>& b, size_t off, int16_t v) {
-    wr_u16(b, off, static_cast<uint16_t>(v));
 }
 
 inline void wr_u32(std::vector<uint8_t>& b, size_t off, uint32_t v) {
@@ -250,320 +234,6 @@ bool load_translations(const std::string& path, std::vector<std::pair<uint32_t, 
     return true;
 }
 
-struct FontCharsetInfo {
-    uint32_t em = 12;
-    float sx = 1.0f;
-    float sy = 1.0f;
-    std::vector<uint32_t> codes;
-};
-
-bool load_font_charsets(const std::string& path, std::map<int, FontCharsetInfo>& out, std::string& err) {
-    std::vector<uint8_t> raw;
-    if (!read_file_bytes(path, raw, err)) return false;
-    std::string text(reinterpret_cast<const char*>(raw.data()), raw.size());
-    JsonCursor cur{text, 0};
-    if (!cur.expect('{')) {
-        err = "font_charsets.json 格式错误";
-        return false;
-    }
-    while (true) {
-        std::string fi_str;
-        if (!cur.parse_string(fi_str) || !cur.expect(':') || !cur.expect('{')) {
-            err = "解析 font_charsets.json 失败";
-            return false;
-        }
-        FontCharsetInfo info;
-        while (true) {
-            std::string field;
-            if (!cur.parse_string(field) || !cur.expect(':')) {
-                err = "解析 font_charsets.json 字段失败";
-                return false;
-            }
-            if (field == "em") {
-                double v = 0;
-                if (!cur.parse_number(v)) return false;
-                info.em = static_cast<uint32_t>(v);
-            } else if (field == "sx") {
-                double v = 0;
-                if (!cur.parse_number(v)) return false;
-                info.sx = static_cast<float>(v);
-            } else if (field == "sy") {
-                double v = 0;
-                if (!cur.parse_number(v)) return false;
-                info.sy = static_cast<float>(v);
-            } else if (field == "codes") {
-                if (!cur.expect('[')) return false;
-                cur.skip_ws();
-                if (cur.pos < text.size() && text[cur.pos] == ']') {
-                    ++cur.pos;
-                } else {
-                    while (true) {
-                        double v = 0;
-                        if (!cur.parse_number(v)) return false;
-                        info.codes.push_back(static_cast<uint32_t>(v));
-                        cur.skip_ws();
-                        if (cur.pos < text.size() && text[cur.pos] == ',') {
-                            ++cur.pos;
-                            continue;
-                        }
-                        if (!cur.expect(']')) return false;
-                        break;
-                    }
-                }
-            } else {
-                err = "未知 font_charsets 字段: " + field;
-                return false;
-            }
-            cur.skip_ws();
-            if (cur.pos < text.size() && text[cur.pos] == ',') {
-                ++cur.pos;
-                continue;
-            }
-            if (!cur.expect('}')) return false;
-            break;
-        }
-        out[std::stoi(fi_str)] = std::move(info);
-        cur.skip_ws();
-        if (cur.pos < text.size() && text[cur.pos] == ',') {
-            ++cur.pos;
-            continue;
-        }
-        if (cur.expect('}')) break;
-        err = "font_charsets.json 语法错误";
-        return false;
-    }
-    return true;
-}
-
-// --- BDF & Image ---
-struct BdfGlyph {
-    int dwidth = 12;
-    int bw = 1;
-    int bh = 1;
-    int bx = 0;
-    int by = 0;
-    std::vector<uint8_t> alpha; // bw * bh, 0 or 255
-};
-
-inline int hex_val(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return 0;
-}
-
-void load_bdf_file(const std::string& path,
-                   const std::unordered_set<uint32_t>& target_codes,
-                   std::unordered_map<uint32_t, BdfGlyph>& glyphs) {
-    std::ifstream ifs(path);
-    if (!ifs) return;
-
-    std::string line;
-    bool in_char = false;
-    bool has_enc = false;
-    bool has_bbx = false;
-    bool in_bmp = false;
-    uint32_t enc = 0;
-    int dwidth = 12;
-    int bw = 0, bh = 0, bx = 0, by = 0;
-    std::vector<std::string> rows;
-
-    while (std::getline(ifs, line)) {
-        // trim
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-        size_t p0 = 0;
-        while (p0 < line.size() && (line[p0] == ' ' || line[p0] == '\t')) ++p0;
-        if (p0 > 0) line = line.substr(p0);
-
-        if (line.rfind("STARTCHAR", 0) == 0) {
-            in_char = true;
-            has_enc = false;
-            has_bbx = false;
-            in_bmp = false;
-            dwidth = 12;
-            rows.clear();
-        } else if (in_char) {
-            if (line.rfind("ENCODING ", 0) == 0) {
-                int v = std::stoi(line.substr(9));
-                if (v >= 0) {
-                    enc = static_cast<uint32_t>(v);
-                    has_enc = true;
-                }
-            } else if (line.rfind("DWIDTH ", 0) == 0) {
-                dwidth = std::stoi(line.substr(7));
-            } else if (line.rfind("BBX ", 0) == 0) {
-                std::istringstream iss(line.substr(4));
-                if (iss >> bw >> bh >> bx >> by) has_bbx = true;
-            } else if (line == "BITMAP") {
-                in_bmp = true;
-            } else if (line == "ENDCHAR") {
-                if (has_enc && has_bbx && target_codes.count(enc) && !glyphs.count(enc)) {
-                    int cw = std::max(1, bw);
-                    int ch = std::max(1, bh);
-                    BdfGlyph g;
-                    g.dwidth = dwidth;
-                    g.bw = cw;
-                    g.bh = ch;
-                    g.bx = bx;
-                    g.by = by;
-                    g.alpha.assign(size_t(cw) * size_t(ch), 0);
-                    int max_y = std::min(bh, static_cast<int>(rows.size()));
-                    for (int y = 0; y < max_y; ++y) {
-                        const std::string& h = rows[y];
-                        for (int x = 0; x < bw; ++x) {
-                            size_t nib = size_t(x / 4);
-                            if (nib >= h.size()) break;
-                            int bit = 3 - (x % 4);
-                            if ((hex_val(h[nib]) >> bit) & 1) {
-                                g.alpha[size_t(y) * size_t(cw) + size_t(x)] = 255;
-                            }
-                        }
-                    }
-                    glyphs[enc] = std::move(g);
-                }
-                in_char = false;
-            } else if (in_bmp) {
-                rows.push_back(line);
-            }
-        }
-    }
-}
-
-BdfGlyph make_custom_ba() {
-    static const char* pat[11] = {
-        ".....######",
-        ".....#.#..#",
-        "####.#.#..#",
-        "#..#.#.#..#",
-        "#..#.######",
-        "#..#.#.....",
-        "####.#.....",
-        ".....#....#",
-        ".....#....#",
-        ".....#....#",
-        "......#####",
-    };
-    BdfGlyph g;
-    g.dwidth = 12;
-    g.bw = 11;
-    g.bh = 11;
-    g.bx = 0;
-    g.by = -1;
-    g.alpha.assign(11 * 11, 0);
-    for (int y = 0; y < 11; ++y) {
-        for (int x = 0; x < 11; ++x) {
-            if (pat[y][x] == '#') g.alpha[y * 11 + x] = 255;
-        }
-    }
-    return g;
-}
-
-struct RgbaImage {
-    int w = 0;
-    int h = 0;
-    std::vector<uint8_t> px; // w * h * 4
-
-    void init(int width, int height) {
-        w = width;
-        h = height;
-        px.assign(size_t(w) * size_t(h) * 4, 0);
-    }
-
-    void expand_height(int new_h) {
-        if (new_h <= h) return;
-        px.resize(size_t(w) * size_t(new_h) * 4, 0);
-        h = new_h;
-    }
-
-    void blit(const RgbaImage& src, int dx, int dy) {
-        for (int y = 0; y < src.h; ++y) {
-            int ty = dy + y;
-            if (ty < 0 || ty >= h) continue;
-            for (int x = 0; x < src.w; ++x) {
-                int tx = dx + x;
-                if (tx < 0 || tx >= w) continue;
-                size_t si = (size_t(y) * size_t(src.w) + size_t(x)) * 4;
-                size_t di = (size_t(ty) * size_t(w) + size_t(tx)) * 4;
-                px[di + 0] = src.px[si + 0];
-                px[di + 1] = src.px[si + 1];
-                px[di + 2] = src.px[si + 2];
-                px[di + 3] = src.px[si + 3];
-            }
-        }
-    }
-
-    RgbaImage crop(int sx, int sy, int cw, int ch) const {
-        RgbaImage out;
-        out.init(std::max(1, cw), std::max(1, ch));
-        for (int y = 0; y < ch; ++y) {
-            int ry = sy + y;
-            if (ry < 0 || ry >= h) continue;
-            for (int x = 0; x < cw; ++x) {
-                int rx = sx + x;
-                if (rx < 0 || rx >= w) continue;
-                size_t si = (size_t(ry) * size_t(w) + size_t(rx)) * 4;
-                size_t di = (size_t(y) * size_t(out.w) + size_t(x)) * 4;
-                out.px[di + 0] = px[si + 0];
-                out.px[di + 1] = px[si + 1];
-                out.px[di + 2] = px[si + 2];
-                out.px[di + 3] = px[si + 3];
-            }
-        }
-        return out;
-    }
-};
-
-void stb_write_cb(void* ctx, void* data, int size) {
-    auto* buf = static_cast<std::vector<uint8_t>*>(ctx);
-    const auto* p = static_cast<const uint8_t*>(data);
-    buf->insert(buf->end(), p, p + size);
-}
-
-std::vector<uint8_t> encode_png(const RgbaImage& img) {
-    std::vector<uint8_t> out;
-    stbi_write_png_compression_level = 9;
-    stbi_write_png_to_func(stb_write_cb, &out, img.w, img.h, 4, img.px.data(), img.w * 4);
-    return out;
-}
-
-bool decode_txtr_png(const std::vector<uint8_t>& d_en,
-                     uint32_t txtr_off,
-                     uint32_t txtr_idx,
-                     RgbaImage& out,
-                     std::string& err) {
-    uint32_t ptr = rd_u32(d_en, txtr_off + 4 + txtr_idx * 4);
-    uint32_t v1 = rd_u32(d_en, ptr + 4);
-    uint32_t v2 = rd_u32(d_en, ptr + 8);
-    uint32_t off = (v2 + 4 <= d_en.size() && d_en[v2] == 0x89 && d_en[v2 + 1] == 'P' && d_en[v2 + 2] == 'N' && d_en[v2 + 3] == 'G')
-                       ? v2
-                       : v1;
-    // Find IEND
-    size_t end = off;
-    while (end + 8 <= d_en.size()) {
-        if (d_en[end] == 'I' && d_en[end + 1] == 'E' && d_en[end + 2] == 'N' && d_en[end + 3] == 'D') {
-            end += 8;
-            break;
-        }
-        ++end;
-    }
-    int w = 0, h = 0, comp = 0;
-    unsigned char* raw = stbi_load_from_memory(d_en.data() + off, int(end - off), &w, &h, &comp, 4);
-    if (!raw) {
-        err = "解码 TXTR PNG 失败 (index " + std::to_string(txtr_idx) + ")";
-        return false;
-    }
-    out.w = w;
-    out.h = h;
-    out.px.assign(raw, raw + size_t(w) * size_t(h) * 4);
-    stbi_image_free(raw);
-    return true;
-}
-
-struct OrigGlyph {
-    uint16_t x, y, w, h, shift;
-    int16_t off;
-};
-
 struct GlyphRecord {
     uint32_t ch;
     uint16_t x, y, w, h, shift;
@@ -578,6 +248,203 @@ struct FontSheetOut {
     uint32_t sx_val = 0;
     uint32_t sy_val = 0;
 };
+
+struct FontPackGlyph {
+    uint32_t ch = 0;
+    uint16_t x = 0, y = 0, w = 0, h = 0, shift = 0;
+    int16_t off_x = 0;
+};
+
+struct FontPackEntry {
+    int index = 0;
+    std::string png_name;
+    int width = 0;
+    int height = 0;
+    uint32_t em_size = 0;
+    uint32_t bold = 0;
+    uint32_t italic = 0;
+    uint32_t range_start = 0;
+    uint32_t range_end = 0;
+    uint32_t sx_val = 0;
+    uint32_t sy_val = 0;
+    std::vector<uint8_t> png_bytes;
+    std::vector<FontPackGlyph> glyphs;
+};
+
+bool load_font_pack(const std::string& metadata_path,
+                    const std::string& fonts_dir,
+                    std::vector<FontPackEntry>& out,
+                    std::string& err) {
+    std::vector<uint8_t> raw;
+    if (!read_file_bytes(metadata_path, raw, err)) return false;
+    std::string text(reinterpret_cast<const char*>(raw.data()), raw.size());
+    JsonCursor cur{text, 0};
+    if (!cur.expect('{')) {
+        err = "font_metadata.json 格式错误";
+        return false;
+    }
+    cur.skip_ws();
+    if (cur.pos < text.size() && text[cur.pos] == '}') {
+        ++cur.pos;
+        return true;
+    }
+    const char* current_field = "";
+    auto read_u32 = [&](uint32_t& dst) {
+        cur.skip_ws();
+        size_t begin = cur.pos;
+        if (cur.pos < text.size() && !std::isdigit(static_cast<unsigned char>(text[cur.pos]))) {
+            err = std::string("解析 font_metadata.json 数字字段失败: ") + current_field + " at " + std::to_string(cur.pos) + " [" + text.substr(cur.pos, 40) + "]";
+            return false;
+        }
+        while (cur.pos < text.size() && std::isdigit(static_cast<unsigned char>(text[cur.pos]))) {
+            ++cur.pos;
+        }
+        if (cur.pos == begin) {
+            err = std::string("解析 font_metadata.json 数字字段失败: ") + current_field;
+            return false;
+        }
+        dst = static_cast<uint32_t>(std::stoul(text.substr(begin, cur.pos - begin)));
+        return true;
+    };
+    auto read_float_bits = [&](uint32_t& dst) {
+        double v = 0;
+        if (!cur.parse_number(v)) {
+            err = "解析 font_metadata.json 浮点字段失败";
+            return false;
+        }
+        dst = float_to_u32(static_cast<float>(v));
+        return true;
+    };
+    auto read_i16 = [&](int16_t& dst) {
+        double v = 0;
+        if (!cur.parse_number(v)) {
+            err = "解析 font_metadata.json glyph 字段失败";
+            return false;
+        }
+        dst = static_cast<int16_t>(static_cast<int>(v));
+        return true;
+    };
+    while (true) {
+        std::string key;
+        if (!cur.parse_string(key) || !cur.expect(':')) {
+            err = "解析 font_metadata.json 字体项失败";
+            return false;
+        }
+        FontPackEntry entry;
+        entry.index = std::stoi(key);
+        if (!cur.expect('{')) {
+            err = "font_metadata.json 字体项不是对象";
+            return false;
+        }
+        while (true) {
+            std::string field;
+            if (!cur.parse_string(field) || !cur.expect(':')) {
+                err = "解析 font_metadata.json 字段失败";
+                return false;
+            }
+            current_field = field.c_str();
+            if (field == "png") {
+                if (!cur.parse_string(entry.png_name)) return false;
+            } else if (field == "width") {
+                uint32_t v = 0;
+                if (!read_u32(v)) return false;
+                entry.width = static_cast<int>(v);
+            } else if (field == "height") {
+                uint32_t v = 0;
+                if (!read_u32(v)) return false;
+                entry.height = static_cast<int>(v);
+            } else if (field == "em_size") {
+                if (!read_u32(entry.em_size)) return false;
+            } else if (field == "bold") {
+                if (!read_u32(entry.bold)) return false;
+            } else if (field == "italic") {
+                if (!read_u32(entry.italic)) return false;
+            } else if (field == "range_start") {
+                if (!read_u32(entry.range_start)) return false;
+            } else if (field == "range_end") {
+                if (!read_u32(entry.range_end)) return false;
+            } else if (field == "scale_x") {
+                if (!read_float_bits(entry.sx_val)) return false;
+            } else if (field == "scale_y") {
+                if (!read_float_bits(entry.sy_val)) return false;
+            } else if (field == "glyphs") {
+                if (!cur.expect('[')) return false;
+                cur.skip_ws();
+                if (cur.pos < text.size() && text[cur.pos] == ']') {
+                    ++cur.pos;
+                } else {
+                    while (true) {
+                        if (!cur.expect('[')) {
+                            err = "font_metadata.json glyph 不是数组";
+                            return false;
+                        }
+                        FontPackGlyph g;
+                        uint32_t v = 0;
+                        // Glyph records are comma-separated; consume each comma
+                        // before reading the next field. off_x may be negative.
+                        auto need_comma = [&]() -> bool {
+                            cur.skip_ws();
+                            if (cur.pos < text.size() && text[cur.pos] == ',') { ++cur.pos; return true; }
+                            return false;
+                        };
+                        if (!read_u32(v)) return false; g.ch = v;
+                        if (!need_comma()) return false;
+                        if (!read_u32(v)) return false; g.x = static_cast<uint16_t>(v);
+                        if (!need_comma()) return false;
+                        if (!read_u32(v)) return false; g.y = static_cast<uint16_t>(v);
+                        if (!need_comma()) return false;
+                        if (!read_u32(v)) return false; g.w = static_cast<uint16_t>(v);
+                        if (!need_comma()) return false;
+                        if (!read_u32(v)) return false; g.h = static_cast<uint16_t>(v);
+                        if (!need_comma()) return false;
+                        if (!read_u32(v)) return false; g.shift = static_cast<uint16_t>(v);
+                        if (!need_comma()) return false;
+                        if (!read_i16(g.off_x)) return false;
+                        if (!cur.expect(']')) return false;
+                        entry.glyphs.push_back(g);
+                        cur.skip_ws();
+                        if (cur.pos < text.size() && text[cur.pos] == ',') {
+                            ++cur.pos;
+                            continue;
+                        }
+                        if (!cur.expect(']')) return false;
+                        break;
+                    }
+                }
+            } else if (field == "txtr_index" || field == "sha256" || field == "size" || field == "glyph_count") {
+                if (field == "txtr_index" || field == "size" || field == "glyph_count") {
+                    uint32_t ignored = 0;
+                    if (!read_u32(ignored)) return false;
+                } else {
+                    std::string ignored;
+                    if (!cur.parse_string(ignored)) return false;
+                }
+            } else {
+                err = "未知 font_metadata 字段: " + field;
+                return false;
+            }
+            cur.skip_ws();
+            if (cur.pos < text.size() && text[cur.pos] == ',') {
+                ++cur.pos;
+                continue;
+            }
+            if (!cur.expect('}')) return false;
+            break;
+        }
+        std::string png_path = fonts_dir + "/" + entry.png_name;
+        if (!read_file_bytes(png_path, entry.png_bytes, err)) return false;
+        out.push_back(std::move(entry));
+        cur.skip_ws();
+        if (cur.pos < text.size() && text[cur.pos] == ',') {
+            ++cur.pos;
+            continue;
+        }
+        if (cur.expect('}')) break;
+        err = "font_metadata.json 语法错误";
+        return false;
+    }
+    return true;
+}
 
 struct TpagRect {
     uint16_t sx, sy, sw, sh, tx, ty, tw, th, bw, bh, stid;
@@ -611,239 +478,6 @@ void write_tpag(std::vector<uint8_t>& d, size_t off, const TpagRect& r) {
     wr_u16(d, off + 16, r.bw);
     wr_u16(d, off + 18, r.bh);
     wr_u16(d, off + 20, r.stid);
-}
-
-FontSheetOut build_font_sheet(
-    int fi,
-    const std::vector<uint32_t>& codes,
-    const std::unordered_map<uint32_t, BdfGlyph>& bdf_map,
-    const std::unordered_map<uint32_t, OrigGlyph>& orig_ascii,
-    const RgbaImage& orig_sheet_img,
-    const TpagRect& orig_tpag) {
-
-    int scale = 1, sheet_w = 4096, sheet_h = 256, line_h = 16, baseline = 12;
-    bool use_orig_ascii = true;
-
-    if (fi == 1) {
-        scale = 2; sheet_w = 4096; sheet_h = 1024; line_h = 28; baseline = 24; use_orig_ascii = true;
-    } else if (fi == 5) {
-        scale = 4; sheet_w = 1024; sheet_h = 1024; line_h = 56; baseline = 48; use_orig_ascii = true;
-    } else if (fi == 4) {
-        scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 16; baseline = 12; use_orig_ascii = true;
-    } else if (fi == 2) {
-        scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 14; baseline = 12; use_orig_ascii = true;
-    } else if (fi == 8) {
-        scale = 1; sheet_w = 4096; sheet_h = 512; line_h = 16; baseline = 12; use_orig_ascii = true;
-    } else { // fi == 9
-        scale = 1; sheet_w = 4096; sheet_h = 512; line_h = 20; baseline = 15; use_orig_ascii = true;
-    }
-
-    RgbaImage atlas;
-    atlas.init(sheet_w, sheet_h);
-    int px_x = 2, px_y = 2;
-
-    FontSheetOut res;
-    res.records.reserve(codes.size());
-
-    for (uint32_t ch : codes) {
-        RgbaImage g_img;
-        int gw = 4 * scale;
-        int gh = line_h;
-        int shift = 12 * scale;
-        int off_x = 0;
-
-        auto it_orig = orig_ascii.find(ch);
-        auto it_bdf = bdf_map.find(ch);
-
-        if (use_orig_ascii && ch <= 0x7F && it_orig != orig_ascii.end()) {
-            const auto& og = it_orig->second;
-            if (og.w > 0 && og.h > 0) {
-                g_img = orig_sheet_img.crop(orig_tpag.sx + og.x, orig_tpag.sy + og.y, og.w, og.h);
-            } else {
-                g_img.init(std::max(1, int(og.w)), line_h);
-            }
-            shift = og.shift;
-            off_x = og.off;
-            gw = g_img.w;
-            gh = g_img.h;
-        } else if (ch == 0x20) {
-            gw = 4 * scale;
-            gh = line_h;
-            shift = (fi != 4) ? (6 * scale) : 5;
-            g_img.init(gw, gh);
-        } else if (it_bdf != bdf_map.end()) {
-            const auto& bg = it_bdf->second;
-            int sbw = bg.bw * scale;
-            int sbh = bg.bh * scale;
-            gw = std::max(1, sbw);
-            gh = line_h;
-            g_img.init(gw, gh);
-            int y_dst = std::max(0, std::min(gh - sbh, baseline - (bg.by + bg.bh) * scale));
-            for (int sy = 0; sy < sbh; ++sy) {
-                int dy = y_dst + sy;
-                if (dy < 0 || dy >= gh) continue;
-                int src_y = sy / scale;
-                for (int sx = 0; sx < sbw; ++sx) {
-                    int src_x = sx / scale;
-                    uint8_t a = bg.alpha[size_t(src_y) * size_t(bg.bw) + size_t(src_x)];
-                    if (a > 0) {
-                        size_t di = (size_t(dy) * size_t(gw) + size_t(sx)) * 4;
-                        g_img.px[di + 0] = 255;
-                        g_img.px[di + 1] = 255;
-                        g_img.px[di + 2] = 255;
-                        g_img.px[di + 3] = a;
-                    }
-                }
-            }
-            shift = (ch > 0x7F) ? (bg.dwidth * scale) : std::max(gw + 1, bg.dwidth * scale);
-            off_x = bg.bx * scale;
-        } else {
-            gw = 4 * scale;
-            gh = line_h;
-            shift = 6 * scale;
-            g_img.init(gw, gh);
-        }
-
-        if (px_x + gw + 2 > sheet_w) {
-            px_x = 2;
-            px_y += line_h + 2;
-        }
-        if (px_y + gh + 2 > sheet_h) {
-            sheet_h *= 2;
-            atlas.expand_height(sheet_h);
-        }
-
-        atlas.blit(g_img, px_x, px_y);
-        res.records.push_back(GlyphRecord{
-            ch,
-            static_cast<uint16_t>(px_x),
-            static_cast<uint16_t>(px_y),
-            static_cast<uint16_t>(gw),
-            static_cast<uint16_t>(gh),
-            static_cast<uint16_t>(shift),
-            static_cast<int16_t>(off_x),
-        });
-        px_x += gw + 2;
-    }
-
-    res.w = sheet_w;
-    res.h = sheet_h;
-    res.png_bytes = encode_png(atlas);
-    return res;
-}
-
-std::vector<uint32_t> utf8_to_codepoints(const std::string& s) {
-    std::vector<uint32_t> cps;
-    size_t i = 0;
-    while (i < s.size()) {
-        uint8_t c = uint8_t(s[i]);
-        if (c < 0x80) {
-            cps.push_back(c);
-            ++i;
-        } else if ((c >> 5) == 0x6 && i + 1 < s.size()) {
-            cps.push_back(((c & 0x1F) << 6) | (uint8_t(s[i + 1]) & 0x3F));
-            i += 2;
-        } else if ((c >> 4) == 0xE && i + 2 < s.size()) {
-            cps.push_back(((c & 0x0F) << 12) | ((uint8_t(s[i + 1]) & 0x3F) << 6) | (uint8_t(s[i + 2]) & 0x3F));
-            i += 3;
-        } else if ((c >> 3) == 0x1E && i + 3 < s.size()) {
-            cps.push_back(((c & 0x07) << 18) | ((uint8_t(s[i + 1]) & 0x3F) << 12) |
-                          ((uint8_t(s[i + 2]) & 0x3F) << 6) | (uint8_t(s[i + 3]) & 0x3F));
-            i += 4;
-        } else {
-            ++i;
-        }
-    }
-    return cps;
-}
-
-RgbaImage render_cn_button(const RgbaImage& orig_im,
-                           const std::string& label,
-                           const std::unordered_map<uint32_t, BdfGlyph>& bdf_map,
-                           bool is_large) {
-    RgbaImage im = orig_im;
-    int w = im.w, h = im.h;
-
-    uint8_t fg[4] = {255, 127, 39, 255};
-    for (int x = 0; x < w; ++x) {
-        size_t i = size_t(x) * 4;
-        if (im.px[i + 3] > 128 && (int(im.px[i]) + int(im.px[i + 1]) + int(im.px[i + 2])) > 100) {
-            fg[0] = im.px[i];
-            fg[1] = im.px[i + 1];
-            fg[2] = im.px[i + 2];
-            fg[3] = 255;
-            break;
-        }
-    }
-
-    uint8_t bg[4] = {0, 0, 0, 255};
-    if (w > 1 && h > 1) {
-        size_t i = (size_t(1) * size_t(w) + 1) * 4;
-        if (im.px[i + 3] > 128 && (int(im.px[i]) + int(im.px[i + 1]) + int(im.px[i + 2])) < 40) {
-            bg[0] = im.px[i];
-            bg[1] = im.px[i + 1];
-            bg[2] = im.px[i + 2];
-            bg[3] = im.px[i + 3];
-        }
-    }
-
-    int scale = is_large ? 2 : 1;
-    int clear_x0 = 15 * scale;
-    int clear_x1 = w - 2 * scale;
-    int clear_y0 = 3 * scale;
-    int clear_y1 = h - 3 * scale;
-    for (int y = clear_y0; y < clear_y1; ++y) {
-        for (int x = clear_x0; x < clear_x1; ++x) {
-            if (x >= 0 && x < w && y >= 0 && y < h) {
-                size_t i = (size_t(y) * size_t(w) + size_t(x)) * 4;
-                im.px[i + 0] = bg[0];
-                im.px[i + 1] = bg[1];
-                im.px[i + 2] = bg[2];
-                im.px[i + 3] = bg[3];
-            }
-        }
-    }
-
-    auto cps = utf8_to_codepoints(label);
-    std::vector<const BdfGlyph*> glyphs;
-    int total_w = 0;
-    for (uint32_t cp : cps) {
-        auto it = bdf_map.find(cp);
-        if (it != bdf_map.end()) {
-            glyphs.push_back(&it->second);
-            total_w += it->second.bw * scale;
-        }
-    }
-    if (glyphs.size() > 1) {
-        total_w += int(glyphs.size() - 1) * (2 * scale);
-    }
-
-    int cur_x = clear_x0 + std::max(0, ((clear_x1 - clear_x0) - total_w) / 2);
-    for (const BdfGlyph* g : glyphs) {
-        int gw = g->bw * scale;
-        int gh = g->bh * scale;
-        int y0 = clear_y0 + std::max(0, ((clear_y1 - clear_y0) - gh) / 2);
-        for (int dy = 0; dy < gh; ++dy) {
-            int py = y0 + dy;
-            if (py < 0 || py >= h) continue;
-            int sy = dy / scale;
-            for (int dx = 0; dx < gw; ++dx) {
-                int px = cur_x + dx;
-                if (px < 0 || px >= w) continue;
-                int sx = dx / scale;
-                if (g->alpha[size_t(sy) * size_t(g->bw) + size_t(sx)] > 128) {
-                    size_t i = (size_t(py) * size_t(w) + size_t(px)) * 4;
-                    im.px[i + 0] = fg[0];
-                    im.px[i + 1] = fg[1];
-                    im.px[i + 2] = fg[2];
-                    im.px[i + 3] = fg[3];
-                }
-            }
-        }
-        cur_x += gw + 2 * scale;
-    }
-
-    return im;
 }
 
 } // namespace
@@ -884,29 +518,13 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     std::vector<std::pair<uint32_t, std::string>> trans_map;
     if (!load_translations(paths.zh_hans_json, trans_map, err_msg)) return false;
 
-    std::map<int, FontCharsetInfo> charsets;
-    if (!load_font_charsets(paths.font_charsets_json, charsets, err_msg)) return false;
+    // The reference v10 build ships pre-rendered font atlases; consume them verbatim.
+    std::vector<FontPackEntry> font_pack;
+    if (!load_font_pack(paths.font_metadata_json, paths.fonts_dir, font_pack, err_msg)) return false;
+    std::map<int, const FontPackEntry*> pack_by_index;
+    for (const auto& e : font_pack) pack_by_index[e.index] = &e;
 
-    std::unordered_set<uint32_t> all_codes;
-    for (const auto& kv : charsets) {
-        for (uint32_t c : kv.second.codes) all_codes.insert(c);
-    }
-    const char* bt_words[] = {"战斗", "行动", "物品", "仁慈", "交谈", "存档"};
-    for (const char* w : bt_words) {
-        for (uint32_t c : utf8_to_codepoints(w)) all_codes.insert(c);
-    }
-    // Printable ASCII must survive: the rebuilt table replaces the original one, so
-    // any code we omit (notably U+0020 space) would lose its glyph and break spacing.
-    for (uint32_t c = 0x20; c <= 0x7E; ++c) all_codes.insert(c);
-
-    log("加载 Fusion Pixel 12px 点阵字库...");
-    std::unordered_map<uint32_t, BdfGlyph> bdf_map;
-    load_bdf_file(paths.bdf_zh_hans, all_codes, bdf_map);
-    load_bdf_file(paths.bdf_latin, all_codes, bdf_map);
-    load_bdf_file(paths.bdf_ja, all_codes, bdf_map);
-    bdf_map[0x5427] = make_custom_ba();
-
-    log("生成 6 套中文字库贴图...");
+    log("加载参考版字库贴图 (fonts/tieba)...");
     const int en_font_indices[6] = {1, 2, 4, 5, 8, 9};
     uint32_t f_off = cmap["FONT"].off;
     uint32_t f_sz = cmap["FONT"].sz;
@@ -920,149 +538,41 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     uint32_t txtr_sz = cmap["TXTR"].sz;
     uint32_t en_txtr_cnt = rd_u32(d_en, txtr_off);
 
-    std::unordered_map<uint16_t, RgbaImage> txtr_cache;
     std::vector<FontSheetOut> font_outputs;
     font_outputs.reserve(6);
-
     for (int fi : en_font_indices) {
-        uint32_t fp = en_font_ptrs[fi];
-        uint32_t orig_gcnt = rd_u32(d_en, fp + 44);
-        std::unordered_map<uint32_t, OrigGlyph> orig_ascii;
-        for (uint32_t gi = 0; gi < orig_gcnt; ++gi) {
-            uint32_t gp = rd_u32(d_en, fp + 48 + gi * 4);
-            uint16_t ch = rd_u16(d_en, gp);
-            if (ch <= 0x7F) {
-                orig_ascii[ch] = OrigGlyph{
-                    rd_u16(d_en, gp + 2),
-                    rd_u16(d_en, gp + 4),
-                    rd_u16(d_en, gp + 6),
-                    rd_u16(d_en, gp + 8),
-                    rd_u16(d_en, gp + 10),
-                    rd_i16(d_en, gp + 12),
-                };
-            }
+        auto it = pack_by_index.find(fi);
+        if (it == pack_by_index.end()) {
+            err_msg = "font_metadata.json 缺少字体 " + std::to_string(fi);
+            return false;
         }
-        uint32_t tpag_ptr = rd_u32(d_en, fp + 28);
-        TpagRect tp = read_tpag(d_en, tpag_ptr);
-        if (!txtr_cache.count(tp.stid)) {
-            if (!decode_txtr_png(d_en, txtr_off, tp.stid, txtr_cache[tp.stid], err_msg)) return false;
+        const FontPackEntry& e = *it->second;
+        FontSheetOut fo;
+        fo.w = e.width;
+        fo.h = e.height;
+        fo.png_bytes = e.png_bytes;
+        fo.sx_val = e.sx_val;
+        fo.sy_val = e.sy_val;
+        fo.records.reserve(e.glyphs.size());
+        for (const auto& g : e.glyphs) {
+            fo.records.push_back(GlyphRecord{
+                g.ch,
+                static_cast<uint16_t>(g.x),
+                static_cast<uint16_t>(g.y),
+                static_cast<uint16_t>(g.w),
+                static_cast<uint16_t>(g.h),
+                static_cast<uint16_t>(g.shift),
+                g.off_x,
+            });
         }
-        const auto& cinfo = charsets.at(fi);
-        std::vector<uint32_t> font_codes;
-        std::unordered_set<uint32_t> seen;
-        for (uint32_t c : cinfo.codes) {
-            if (c != 0 && seen.insert(c).second) font_codes.push_back(c);
-        }
-        std::vector<uint32_t> ascii_keys;
-        for (const auto& kv : orig_ascii) ascii_keys.push_back(kv.first);
-        std::sort(ascii_keys.begin(), ascii_keys.end());
-        for (uint32_t c : ascii_keys) {
-            if (seen.insert(c).second) font_codes.push_back(c);
-        }
-        for (uint32_t c = 0x20; c <= 0x7E; ++c) {
-            if (seen.insert(c).second) font_codes.push_back(c);
-        }
-        // Keep only drawable codepoints; the charset JSON carries sentinels such as
-        // U+FFFF / U+1F00 that would otherwise become empty cells in the atlas.
-        std::vector<uint32_t> drawable;
-        for (uint32_t c : font_codes) {
-            if (orig_ascii.count(c) || bdf_map.count(c) || c == 0x5427 || c == 0x20) {
-                drawable.push_back(c);
-            }
-        }
-        FontSheetOut fo = build_font_sheet(fi, drawable, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
-        float sx_f = (fi == 4) ? 1.75f : cinfo.sx;
-        float sy_f = (fi == 4) ? 1.75f : cinfo.sy;
-        fo.sx_val = float_to_u32(sx_f);
-        fo.sy_val = float_to_u32(sy_f);
         font_outputs.push_back(std::move(fo));
     }
 
-    log("合成中文战斗/存档按钮贴图...");
-    struct BtSpec { const char* name; const char* label; bool is_large; };
-    const BtSpec bt_specs[] = {
-        {"spr_fightbt", "战斗", false},
-        {"spr_fightbt_hollow", "战斗", false},
-        {"spr_fightbt_center", "战斗", true},
-        {"spr_actbt_center", "行动", false},
-        {"spr_actbt_center_hole", "行动", false},
-        {"spr_talkbt", "交谈", true},
-        {"spr_talkbt_hollow", "交谈", true},
-        {"spr_itembt", "物品", false},
-        {"spr_itembt_hollow", "物品", false},
-        {"spr_sparebt", "仁慈", false},
-        {"spr_sparebt_bandage", "仁慈", true},
-        {"spr_mercybutton_normal", "仁慈", false},
-        {"spr_savebt", "存档", false},
-    };
-    std::unordered_map<std::string, std::pair<std::string, bool>> bt_labels;
-    for (const auto& s : bt_specs) bt_labels[s.name] = {s.label, s.is_large};
-
-    RgbaImage bt_atlas;
-    bt_atlas.init(512, 512);
-    uint16_t bt_txtr_id = static_cast<uint16_t>(en_txtr_cnt + font_outputs.size());
-    int bx = 2, by = 2, row_h = 0;
-    int bt_updated = 0;
-
-    uint32_t tpag_off = cmap["TPAG"].off;
-    uint32_t tpag_sz = cmap["TPAG"].sz;
-    uint32_t so = cmap["SPRT"].off;
-    uint32_t sc = rd_u32(d_en, so);
-
-    for (uint32_t i = 0; i < sc; ++i) {
-        uint32_t p = rd_u32(d_en, so + 4 + i * 4);
-        uint32_t np = rd_u32(d_en, p);
-        uint32_t ln = rd_u32(d_en, np - 4);
-        std::string nm(reinterpret_cast<const char*>(d_en.data() + np), ln);
-        auto it = bt_labels.find(nm);
-        if (it == bt_labels.end()) continue;
-
-        for (uint32_t off = 44; off < 80; off += 4) {
-            uint32_t cnt = rd_u32(d_en, p + off);
-            if (cnt >= 1 && cnt <= 20) {
-                bool all_tpag = true;
-                for (uint32_t j = 0; j < cnt; ++j) {
-                    uint32_t tp = rd_u32(d_en, p + off + 4 + j * 4);
-                    if (tp < tpag_off || tp >= tpag_off + tpag_sz) {
-                        all_tpag = false;
-                        break;
-                    }
-                }
-                if (all_tpag) {
-                    for (uint32_t j = 0; j < cnt; ++j) {
-                        uint32_t etp = rd_u32(d_en, p + off + 4 + j * 4);
-                        TpagRect tr = read_tpag(d_en, etp);
-                        if (!txtr_cache.count(tr.stid)) {
-                            if (!decode_txtr_png(d_en, txtr_off, tr.stid, txtr_cache[tr.stid], err_msg)) return false;
-                        }
-                        RgbaImage orig_crop = txtr_cache[tr.stid].crop(tr.sx, tr.sy, tr.sw, tr.sh);
-                        RgbaImage cn_crop = render_cn_button(orig_crop, it->second.first, bdf_map, it->second.second);
-                        if (bx + tr.sw + 2 > 512) {
-                            bx = 2;
-                            by += row_h + 2;
-                            row_h = 0;
-                        }
-                        bt_atlas.blit(cn_crop, bx, by);
-                        TpagRect nr{
-                            static_cast<uint16_t>(bx), static_cast<uint16_t>(by),
-                            tr.sw, tr.sh, 0, 0, tr.sw, tr.sh, tr.sw, tr.sh, bt_txtr_id
-                        };
-                        write_tpag(d_en, etp, nr);
-                        bx += tr.sw + 2;
-                        row_h = std::max(row_h, int(tr.sh));
-                        ++bt_updated;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
+    // v10 has exactly six added TXTR entries (88..93); no battle-button atlas.
     std::vector<std::vector<uint8_t>> extra_pngs;
-    extra_pngs.reserve(7);
+    extra_pngs.reserve(6);
     for (const auto& fo : font_outputs) extra_pngs.push_back(fo.png_bytes);
-    extra_pngs.push_back(encode_png(bt_atlas));
-    log("已合成 6 张字库图集与 " + std::to_string(bt_updated) + " 帧本地化按钮。");
+    log("使用 " + std::to_string(extra_pngs.size()) + " 张参考版字库贴图。");
 
     // Update FONT TPAGs in-place
     for (int k = 0; k < 6; ++k) {
@@ -1074,6 +584,10 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         write_tpag(d_en, tp_off, nr);
     }
 
+    uint32_t tpag_off = cmap["TPAG"].off;
+    uint32_t tpag_sz = cmap["TPAG"].sz;
+    (void)tpag_sz;
+
     // Build extra_font_blob
     std::vector<uint8_t> extra_font_blob;
     uint32_t font_pad_start = (4 - (f_sz % 4)) % 4;
@@ -1084,21 +598,21 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         int fi = en_font_indices[k];
         uint32_t en_fp = en_font_ptrs[fi];
         const auto& fo = font_outputs[k];
-        const auto& cinfo = charsets.at(fi);
+        const auto& pack = *pack_by_index.at(fi);
         uint32_t glyph_cnt = static_cast<uint32_t>(fo.records.size());
-        uint32_t max_code = 0;
-        for (const auto& r : fo.records) max_code = std::max(max_code, uint32_t(r.ch));
 
         uint32_t new_fp = extra_font_base + static_cast<uint32_t>(extra_font_blob.size());
         wr_u32(d_en, f_off + 4 + fi * 4, new_fp);
 
+        // Reference v10 FONT header: original field0/1, em/bold/italic/range,
+        // original field7 (TPAG pointer), float scale bits, 0, glyph count.
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 0));
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 4));
-        push_u32(extra_font_blob, cinfo.em);
-        push_u32(extra_font_blob, 0);
-        push_u32(extra_font_blob, 0);
-        push_u32(extra_font_blob, 0x01000020);
-        push_u32(extra_font_blob, max_code);
+        push_u32(extra_font_blob, pack.em_size);
+        push_u32(extra_font_blob, pack.bold);
+        push_u32(extra_font_blob, pack.italic);
+        push_u32(extra_font_blob, pack.range_start);
+        push_u32(extra_font_blob, pack.range_end);
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 28));
         push_u32(extra_font_blob, fo.sx_val);
         push_u32(extra_font_blob, fo.sy_val);
@@ -1294,7 +808,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
 
     wr_u32(d_en, f_off - 4, f_sz + delta_font);
 
-    log("注入 14,000 条简体中文文本并重排指针...");
+    log("注入 " + std::to_string(trans_map.size()) + " 条简体中文文本并重排指针...");
     uint32_t new_strg_off = strg_off + delta_font;
     std::vector<uint8_t> orig_strg_bytes(d_en.begin() + strg_off, d_en.begin() + strg_off + strg_sz);
     for (uint32_t i = 0; i < strg_cnt_orig; ++i) {
@@ -1384,59 +898,6 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     push_u32(out, audo_sz);
     out.insert(out.end(), new_audo_buf.begin(), new_audo_buf.end());
     wr_u32(out, 4, static_cast<uint32_t>(out.size() - 8));
-
-    // Patch SCR_TEXTTYPE fnt_plain spacing & vspacing
-    pos = 8;
-    uint32_t code_off = 0;
-    while (pos + 8 <= out.size()) {
-        std::string tag(reinterpret_cast<const char*>(out.data() + pos), 4);
-        uint32_t sz = rd_u32(out, pos + 4);
-        if (tag == "CODE") {
-            code_off = static_cast<uint32_t>(pos + 8);
-            break;
-        }
-        pos += 8 + sz;
-    }
-
-    uint32_t c_cnt = rd_u32(out, code_off);
-    for (uint32_t i = 0; i < c_cnt; ++i) {
-        uint32_t cp = rd_u32(out, code_off + 4 + i * 4);
-        uint32_t name_ptr = rd_u32(out, cp);
-        uint32_t cln = rd_u32(out, name_ptr - 4);
-        std::string cname(reinterpret_cast<const char*>(out.data() + name_ptr), cln);
-        if (cname == "gml_Script_SCR_TEXTTYPE") {
-            uint32_t clen = rd_u32(out, cp + 4);
-            int32_t rel = rd_i32(out, cp + 12);
-            uint32_t bc = static_cast<uint32_t>(int64_t(cp + 12) + int64_t(rel));
-            uint32_t end = bc + clen;
-            int patched = 0;
-            for (uint32_t p = bc + 100; p + 16 < end; p += 4) {
-                uint32_t i0 = rd_u32(out, p);
-                uint32_t i8 = rd_u32(out, p + 8);
-                if ((i0 >> 24) == 0x84 && (i0 & 0xFFFF) == 4 &&
-                    (i8 >> 24) == 0x84 && (i8 & 0xFFFF) == 135) {
-                    std::vector<std::pair<uint32_t, int16_t>> back;
-                    for (uint32_t q = p - 104; q < p; q += 4) {
-                        uint32_t iq = rd_u32(out, q);
-                        if ((iq >> 24) == 0x84) {
-                            back.emplace_back(q, rd_i16(out, q));
-                        }
-                    }
-                    if (back.size() >= 3) {
-                        int16_t vsp = back[1].second;
-                        int16_t sp_v = back[2].second;
-                        if ((vsp == 18 || vsp == 20) && (sp_v >= 8 && sp_v <= 11)) {
-                            wr_i16(out, back[1].first, 22);
-                            wr_i16(out, back[2].first, 10);
-                            ++patched;
-                        }
-                    }
-                }
-            }
-            log("已修正 SCR_TEXTTYPE 字体间距 (" + std::to_string(patched) + " 处)。");
-            break;
-        }
-    }
 
     if (!write_file_bytes(paths.out_data_win, out, err_msg)) return false;
     log("已输出本地化 data.win (" + std::to_string(out.size() / (1024 * 1024)) + " MiB)。");

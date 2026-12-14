@@ -328,10 +328,8 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
     pp.ds_data_win = wide_to_acp(ds_data.wstring());
     pp.out_data_win = wide_to_acp(cn_data.wstring());
     pp.zh_hans_json = wide_to_acp(trans_dir + L"\\zh_hans.json");
-    pp.font_charsets_json = wide_to_acp(fonts_dir + L"\\font_charsets.json");
-    pp.bdf_zh_hans = wide_to_acp(fonts_dir + L"\\fusion-pixel-12px-proportional-zh_hans.bdf");
-    pp.bdf_latin = wide_to_acp(fonts_dir + L"\\fusion-pixel-12px-proportional-latin.bdf");
-    pp.bdf_ja = wide_to_acp(fonts_dir + L"\\fusion-pixel-12px-proportional-ja.bdf");
+    pp.font_metadata_json = wide_to_acp(fonts_dir + L"\\tieba\\font_metadata.json");
+    pp.fonts_dir = wide_to_acp(fonts_dir + L"\\tieba");
 
     if (!patch_3ds_data_win(pp, [](const std::string& m) { post_log("  " + m); }, err_msg)) {
         cleanup();

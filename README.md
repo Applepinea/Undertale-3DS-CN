@@ -53,7 +53,7 @@ cmake --build build -j
 
 #### Python CLI（Linux / macOS / Windows）
 
-**从 Release 下载的 `undertale_3ds_cn_builder.zip` 已自带全部工具**，解压后只需补 Python 依赖：
+**从 Release 下载的 `undertale_3ds_cn_builder_linux_x86_64.zip` 已自带全部工具**，解压后只需补 Python 依赖：
 
 ```bash
 sudo apt install xdelta3        # xdelta3 不在发布包内，需系统安装
@@ -145,8 +145,8 @@ The Simplified Chinese text and base glyphs used by this project come from the *
 
 #### 字体
 
-- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)**（SIL OFL 1.1）：本项目使用的 12px 像素中文字体。`fonts/` 下三份 BDF（`zh_hans`、`latin`、`ja`）来自该字体，构建时按 `font_charsets.json` 里六套字号/缩放配置（em 8/10/12/12(×1.75)/24/48）分别栅格化为 6 张字库图集；保留原版 ASCII 字形，仅叠加中文字形。
-  - 上游字体：[Ark Pixel](https://github.com/TakWolf/ark-pixel-font)、[Cubic 11](https://github.com/ACh-K/Cubic-11)、[Galmuri](https://github.com/quiple/galmuri)，三者的 OFL 许可证原文收录在 `fonts/LICENSES/`。
+- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)**（SIL OFL 1.1）：`fonts/` 下三份 BDF（`zh_hans`、`latin`、`ja`）来自该字体，上游字体 [Ark Pixel](https://github.com/TakWolf/ark-pixel-font)、[Cubic 11](https://github.com/ACh-K/Cubic-11)、[Galmuri](https://github.com/quiple/galmuri) 的 OFL 许可证原文收录在 `fonts/LICENSES/`。
+- **`fonts/tieba/` 字库贴图包**：六张预渲染字库图集（`txtr_88_font_1.png` … `txtr_93_font_9.png`）及 `font_metadata.json`（逐字形坐标表）。构建时直接注入这些图集，不再运行时栅格化，以保证与参考版本逐字节一致。字库字形基于上述 SIL OFL 1.1 字体；本仓库仅分发字体字形数据，不含任何游戏美术或音频资产。
 
 #### 打包工具链
 
@@ -212,7 +212,7 @@ A GitHub Actions workflow (`.github/workflows/build.yml`) cross-compiles both ta
 
 #### Python CLI (Linux / macOS / Windows)
 
-**The `undertale_3ds_cn_builder.zip` release already bundles every tool** — unzip it and install only the Python side:
+**The `undertale_3ds_cn_builder_linux_x86_64.zip` release already bundles every tool** — unzip it and install only the Python side:
 
 ```bash
 sudo apt install xdelta3        # xdelta3 is not bundled; install it system-wide
@@ -286,8 +286,8 @@ This project builds on a number of open-source projects and community efforts. T
 
 #### Fonts
 
-- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)** (SIL OFL 1.1) — the 12px pixel CJK font used here. The three BDF files in `fonts/` (`zh_hans`, `latin`, `ja`) come from it; at build time each of the six em/scale configurations in `font_charsets.json` (em 8/10/12/12×1.75/24/48) is rasterized into its own atlas. Original ASCII glyphs are preserved; only CJK glyphs are added.
-  - Upstream fonts: [Ark Pixel](https://github.com/TakWolf/ark-pixel-font), [Cubic 11](https://github.com/ACh-K/Cubic-11), [Galmuri](https://github.com/quiple/galmuri). Their OFL texts are bundled in `fonts/LICENSES/`.
+- **[TakWolf / fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)** (SIL OFL 1.1) — the three BDF files in `fonts/` (`zh_hans`, `latin`, `ja`) come from it. Upstream fonts: [Ark Pixel](https://github.com/TakWolf/ark-pixel-font), [Cubic 11](https://github.com/ACh-K/Cubic-11), [Galmuri](https://github.com/quiple/galmuri); their OFL texts are bundled in `fonts/LICENSES/`.
+- **`fonts/tieba/` atlas pack** — six pre-rendered atlas PNGs (`txtr_88_font_1.png` … `txtr_93_font_9.png`) plus `font_metadata.json` (per-glyph coordinates). The builder injects these directly instead of rasterizing at build time, so the output is byte-for-byte identical to the reference build. The glyphs are based on the SIL OFL 1.1 font above; this repository ships only font data, no game art or audio.
 
 #### Packaging toolchain
 

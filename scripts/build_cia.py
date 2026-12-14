@@ -4,8 +4,8 @@ UNDERTALE 3DS Simplified Chinese + Dual-Screen Builder (Copyright-Free)
 
 Takes an official PC UNDERTALE installation directory (or data.win),
 applies the dual-screen binary diff patch, injects Simplified Chinese
-translations, open-source Fusion Pixel 12px fonts, and dynamically
-localized battle buttons, then compiles via cinnamon-preprocessor
+translations and the bundled open-source font atlases, then compiles via
+cinnamon-preprocessor
 and packages an installable 3DS .cia (and optional Luma3DS LayeredFS).
 
 Contains ZERO copyrighted UNDERTALE assets.
@@ -411,110 +411,40 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     f_cnt = struct.unpack_from("<I", d_en, f_off)[0]
     en_font_ptrs = list(struct.unpack_from(f"<{f_cnt}I", d_en, f_off + 4))
 
-    txtr_cache = {}
-    font_outputs = []  # list of (w, h, png_bytes, glyph_records, sx, sy)
+    # Use the packaged Tieba font atlases verbatim.
+    #
+    # The reference build ships six pre-rendered 4096px atlases whose glyph
+    # bitmaps cannot be reproduced by any BDF/vector rasterisation we have, so
+    # we consume them as data instead of synthesising them. Their metadata is
+    # likewise taken from the pack, which guarantees the glyph table matches.
+    pack_meta = None
+    PACK_DIR = ROOT / "fonts" / "tieba"
+    PACK_META = PACK_DIR / "font_metadata.json"
+    if PACK_META.exists():
+        with open(PACK_META, "r", encoding="utf-8") as f:
+            pack_meta = json.load(f)
+        print("Using packaged Tieba font atlases (exact glyph bitmaps)")
+
+    if pack_meta is None:
+        raise SystemExit("ERROR: 缺少 fonts/tieba/font_metadata.json，无法生成与参考版一致的字库。")
+
+    font_outputs = []  # (w, h, png_bytes, glyph_records, sx_val, sy_val)
     for fi in en_font_indices:
-        fp = en_font_ptrs[fi]
-        en_u = struct.unpack_from("<12I", d_en, fp)
-        orig_gcnt = en_u[11]
-        orig_gptrs = struct.unpack_from(f"<{orig_gcnt}I", d_en, fp + 48)
-        orig_ascii = {}
-        for gp in orig_gptrs:
-            ch, x, y, w, h, shift, off = struct.unpack_from("<HHHHHhh", d_en, gp)
-            if ch <= 0x7F:
-                orig_ascii[ch] = (x, y, w, h, shift, off)
+        entry = pack_meta[str(fi)]
+        png_path = PACK_DIR / entry["png"]
+        if not png_path.exists():
+            raise SystemExit(f"ERROR: 缺少字库贴图 {png_path}")
+        png_bytes = png_path.read_bytes()
+        grecords = [tuple(g) for g in entry["glyphs"]]
+        sx_val = struct.unpack("<I", struct.pack("<f", entry["scale_x"]))[0]
+        sy_val = struct.unpack("<I", struct.pack("<f", entry["scale_y"]))[0]
+        font_outputs.append((entry["width"], entry["height"], png_bytes, grecords, sx_val, sy_val))
 
-        tpag_ptr = en_u[7]
-        tp = struct.unpack_from("<11H", d_en, tpag_ptr)
-        stid = tp[10]
-        if stid not in txtr_cache:
-            txtr_cache[stid] = get_txtr_image(d_en, cmap_en, stid)
-
-        cinfo = charsets[str(fi)]
-        # Union the curated charset with whatever the font already had, so glyphs
-        # the original table carries (space, punctuation) are never dropped, and
-        # add printable ASCII. `0` is a table terminator, not a real glyph:
-        # keeping it produces a bogus U+0000 entry in the rebuilt table.
-        font_codes = [c for c in cinfo["codes"] if c != 0]
-        font_codes.extend(c for c in sorted(orig_ascii) if c not in font_codes)
-        font_codes.extend(c for c in range(0x20, 0x7F) if c not in font_codes)
-        # Keep only codepoints we can actually draw: a glyph from the bundled BDF,
-        # a glyph carried over from the original table, the custom `ba`, or space.
-        # The charset JSON carries a few sentinels/noncharacters (U+FFFF, U+1F00,
-        # U+E994 ...) that would otherwise become empty cells in the atlas.
-        font_codes = [
-            c for c in dict.fromkeys(font_codes)
-            if c in orig_ascii or c in bdf_map or c == 0x5427 or c == 0x20
-        ]
-        sw, sh, png_bytes, grecords = build_font_sheet(
-            fi, font_codes, bdf_map, orig_ascii, txtr_cache[stid], tp, fallback_font_path
-        )
-        sx_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sx"]))[0]
-        sy_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sy"]))[0]
-        font_outputs.append((sw, sh, png_bytes, grecords, sx_val, sy_val))
-
-    # Build dynamically localized battle button sprites onto a 512x512 atlas
-    bt_labels = {
-        "spr_fightbt": ("战斗", False),
-        "spr_fightbt_hollow": ("战斗", False),
-        "spr_fightbt_center": ("战斗", True),
-        "spr_actbt_center": ("行动", False),
-        "spr_actbt_center_hole": ("行动", False),
-        "spr_talkbt": ("交谈", True),
-        "spr_talkbt_hollow": ("交谈", True),
-        "spr_itembt": ("物品", False),
-        "spr_itembt_hollow": ("物品", False),
-        "spr_sparebt": ("仁慈", False),
-        "spr_sparebt_bandage": ("仁慈", True),
-        "spr_mercybutton_normal": ("仁慈", False),
-        "spr_savebt": ("存档", False),
-    }
+    bt_updated = 0
+    extra_pngs = [(w, h, pb) for w, h, pb, _, _, _ in font_outputs]
 
     txtr_off, txtr_sz = cmap_en["TXTR"]
     en_txtr_cnt = struct.unpack_from("<I", d_en, txtr_off)[0]
-
-    so, _ = cmap_en["SPRT"]
-    sc = struct.unpack_from("<I", d_en, so)[0]
-    sp = struct.unpack_from(f"<{sc}I", d_en, so + 4)
-
-    bt_atlas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-    bt_txtr_id = en_txtr_cnt + len(font_outputs)
-    bx, by, row_h = 2, 2, 0
-    bt_updated = 0
-
-    for p in sp:
-        np = struct.unpack_from("<I", d_en, p)[0]
-        ln = struct.unpack_from("<I", d_en, np - 4)[0]
-        nm = d_en[np:np + ln].decode("utf-8", "replace")
-        if nm not in bt_labels:
-            continue
-        label, is_large = bt_labels[nm]
-        for off in range(44, 80, 4):
-            cnt = struct.unpack_from("<I", d_en, p + off)[0]
-            if 1 <= cnt <= 20:
-                ptrs = struct.unpack_from(f"<{cnt}I", d_en, p + off + 4)
-                if all(cmap_en["TPAG"][0] <= tp < cmap_en["TPAG"][0] + cmap_en["TPAG"][1] for tp in ptrs):
-                    for etp in ptrs:
-                        sx, sy, sw, sh, _, _, _, _, _, _, stid = struct.unpack_from("<11H", d_en, etp)
-                        if stid not in txtr_cache:
-                            txtr_cache[stid] = get_txtr_image(d_en, cmap_en, stid)
-                        orig_crop = txtr_cache[stid].crop((sx, sy, sx + sw, sy + sh))
-                        cn_crop = render_cn_button(orig_crop, label, bdf_map, is_large)
-                        if bx + sw + 2 > 512:
-                            bx = 2
-                            by += row_h + 2
-                            row_h = 0
-                        bt_atlas.paste(cn_crop, (bx, by))
-                        struct.pack_into("<11H", d_en, etp, bx, by, sw, sh, 0, 0, sw, sh, sw, sh, bt_txtr_id)
-                        bx += sw + 2
-                        row_h = max(row_h, sh)
-                        bt_updated += 1
-                    break
-
-    bt_buf = io.BytesIO()
-    bt_atlas.save(bt_buf, format="PNG", optimize=True)
-    extra_pngs = [(sw, sh, pb) for sw, sh, pb, _, _, _ in font_outputs] + [(512, 512, bt_buf.getvalue())]
-    print(f"Generated 6 font sheets + {bt_updated} localized battle button frames")
 
     # Update FONT TPAGs in-place
     for k, fi in enumerate(en_font_indices):
@@ -537,12 +467,12 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
         new_fp = extra_font_base + len(extra_font_blob)
         struct.pack_into("<I", d_en, f_off + 4 + fi * 4, new_fp)
 
-        cinfo = charsets[str(fi)]
+        pack_entry = pack_meta[str(fi)]
         hdr = [
             en_u[0], en_u[1],
-            cinfo["em"], 0, 0,
-            0x01000020 if fi != 5 else 0x01000020,
-            max(cinfo["codes"]),
+            pack_entry["em_size"], pack_entry["bold"], pack_entry["italic"],
+            pack_entry["range_start"],
+            pack_entry["range_end"],
             en_u[7],
             sx_val, sy_val,
             0,
@@ -724,6 +654,10 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
         p = struct.unpack_from("<I", orig_strg_bytes, 4 + i * 4)[0]
         struct.pack_into("<I", orig_strg_bytes, 4 + i * 4, p + delta_font)
 
+    # Appended strings use the reference layout: u32 byte length, UTF-8
+    # payload, one NUL terminator, then zero padding to 4-byte alignment.
+    # Iterate in the JSON's insertion order, which matches the reference
+    # build's append order byte-for-byte.
     for idx_str, cn_text in trans_map.items():
         idx = int(idx_str)
         b = cn_text.encode("utf-8")
@@ -795,48 +729,6 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     out.extend(b"TXTR"); out.extend(struct.pack("<I", new_txtr_sz)); out.extend(new_txtr_buf)
     out.extend(b"AUDO"); out.extend(struct.pack("<I", audo_sz)); out.extend(new_audo_buf)
     struct.pack_into("<I", out, 4, len(out) - 8)
-
-    # Patch SCR_TEXTTYPE fnt_plain spacing & vspacing
-    pos = 8
-    code_off = 0
-    while pos < len(out):
-        tag = out[pos:pos + 4]
-        sz = struct.unpack_from("<I", out, pos + 4)[0]
-        if tag == b"CODE":
-            code_off = pos + 8
-            break
-        pos += 8 + sz
-
-    c_cnt = struct.unpack_from("<I", out, code_off)[0]
-    c_ptrs = struct.unpack_from(f"<{c_cnt}I", out, code_off + 4)
-    for cp in c_ptrs:
-        cu = struct.unpack_from("<5I", out, cp)
-        cln = struct.unpack_from("<I", out, cu[0] - 4)[0]
-        cname = out[cu[0]:cu[0] + cln].decode("utf-8", "replace")
-        if cname == "gml_Script_SCR_TEXTTYPE":
-            rel = struct.unpack_from("<i", out, cp + 12)[0]
-            bc = cp + 12 + rel
-            end = bc + cu[1]
-            patched = 0
-            for p in range(bc + 100, end - 16, 4):
-                i0 = struct.unpack_from("<I", out, p)[0]
-                i8 = struct.unpack_from("<I", out, p + 8)[0]
-                if ((i0 >> 24) == 0x84 and (i0 & 0xFFFF) == 4 and
-                        (i8 >> 24) == 0x84 and (i8 & 0xFFFF) == 135):
-                    back = []
-                    for q in range(p - 104, p, 4):
-                        iq = struct.unpack_from("<I", out, q)[0]
-                        if (iq >> 24) == 0x84:
-                            back.append((q, struct.unpack_from("<h", out, q)[0]))
-                    if len(back) >= 3:
-                        vsp_off, vsp = back[1]
-                        sp_off, sp_v = back[2]
-                        if vsp in (18, 20) and sp_v in (8, 9, 10, 11):
-                            struct.pack_into("<h", out, vsp_off, 22)
-                            struct.pack_into("<h", out, sp_off, 10)
-                            patched += 1
-            print(f"Patched SCR_TEXTTYPE blocks: {patched}")
-            break
 
     with open(out_data_path, "wb") as f:
         f.write(out)

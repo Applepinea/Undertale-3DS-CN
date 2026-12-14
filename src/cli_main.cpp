@@ -15,10 +15,8 @@ int main(int argc, char** argv) {
     p.ds_data_win = argv[1];
     p.out_data_win = argv[2];
     p.zh_hans_json = (root / "translations" / "zh_hans.json").string();
-    p.font_charsets_json = (root / "fonts" / "font_charsets.json").string();
-    p.bdf_zh_hans = (root / "fonts" / "fusion-pixel-12px-proportional-zh_hans.bdf").string();
-    p.bdf_latin = (root / "fonts" / "fusion-pixel-12px-proportional-latin.bdf").string();
-    p.bdf_ja = (root / "fonts" / "fusion-pixel-12px-proportional-ja.bdf").string();
+    p.font_metadata_json = (root / "fonts" / "tieba" / "font_metadata.json").string();
+    p.fonts_dir = (root / "fonts" / "tieba").string();
 
     std::string err;
     bool ok = patch_3ds_data_win(p, [](const std::string& s) {
