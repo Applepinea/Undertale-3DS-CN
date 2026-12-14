@@ -15,6 +15,7 @@
 #include <shellapi.h>
 
 #include <atomic>
+#include <cwctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -338,12 +339,36 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
         return;
     }
 
-    bool has_mus = fs::is_directory(pc_dir / L"mus", ec);
+    // Steam's UNDERTALE keeps its 208 mus_*.ogg tracks directly in the game root,
+    // not in a mus/ subfolder. Older repacks may use mus/. Accept both, otherwise a
+    // stock Steam install silently ships with no background music at all.
+    std::error_code mec;
+    bool has_mus = fs::is_directory(pc_dir / L"mus", mec);
+    std::vector<fs::path> music_files;
     if (has_mus) {
-        post_log("检测到正版 mus/ 音乐目录，正在准备流式音频转换...");
-        fs::copy(pc_dir / L"mus", cn_in_dir / L"mus", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        for (auto& e : fs::directory_iterator(pc_dir / L"mus", mec)) {
+            if (e.is_regular_file(mec)) music_files.push_back(e.path());
+        }
+    }
+    if (fs::is_directory(pc_dir, mec)) {
+        for (auto& e : fs::directory_iterator(pc_dir, mec)) {
+            if (!e.is_regular_file(mec)) continue;
+            auto ext = e.path().extension().wstring();
+            for (auto& c : ext) c = (wchar_t)std::towlower(c);
+            if (ext == L".ogg" || ext == L".wav") music_files.push_back(e.path());
+        }
+    }
+    if (!music_files.empty()) {
+        has_mus = true;
+        fs::create_directories(cn_in_dir / L"mus", mec);
+        post_log("检测到正版音乐文件（" + std::to_string(music_files.size()) +
+                 " 个），正在准备流式音频转换...");
+        for (const auto& f : music_files) {
+            fs::copy_file(f, cn_in_dir / L"mus" / f.filename(),
+                          fs::copy_options::overwrite_existing, mec);
+        }
     } else {
-        post_log("提示：未检测到 mus/ 目录，将仅打包内置音效（无背景音乐）。");
+        post_log("提示：未检测到音乐文件，将仅打包内置音效（无背景音乐）。");
     }
 
     // [3/4] cinnamon-preprocessor

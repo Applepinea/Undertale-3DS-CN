@@ -882,17 +882,32 @@ def main():
         print("[2/4] Injecting Simplified Chinese text, Fusion Pixel fonts & battle buttons...")
         patch_data_win(ds_data, cn_data)
 
-        # Provide PC mus/ to cinnamon-preprocessor so it can encode streamed.bin.
-        # Prefer a symlink (cheap), but fall back to copying: on Windows a symlink
-        # needs administrator rights or Developer Mode, and on some filesystems
-        # (FAT/exFAT SD cards) symlinks are not supported at all.
-        has_mus = (pc_dir / "mus").is_dir()
+        # Collect the PC music so cinnamon-preprocessor can encode streamed.bin.
+        #
+        # IMPORTANT: Steam's UNDERTALE does NOT use a mus/ subfolder -- it keeps all
+        # 208 mus_*.ogg tracks directly in the game root, next to data.win. Older
+        # builds and some repacks do use mus/. Detect both, otherwise a normal
+        # Steam install silently ships without any background music.
+        link = cn_data_dir / "mus"
+        music_sources = []
+        if (pc_dir / "mus").is_dir():
+            music_sources.append(pc_dir / "mus")
+        if pc_dir.is_dir():
+            for entry in pc_dir.iterdir():
+                if entry.is_file() and entry.suffix.lower() in (".ogg", ".wav"):
+                    music_sources.append(entry)
+        has_mus = bool(music_sources)
+
         if has_mus:
-            link = cn_data_dir / "mus"
-            try:
-                link.symlink_to(pc_dir / "mus", target_is_directory=True)
-            except (OSError, NotImplementedError):
-                shutil.copytree(pc_dir / "mus", link)
+            # Flatten everything into cn_in/mus/, the layout the preprocessor reads.
+            link.mkdir(parents=True, exist_ok=True)
+            for src in music_sources:
+                if src.is_dir():
+                    for f in src.iterdir():
+                        if f.is_file():
+                            shutil.copy2(f, link / f.name)
+                else:
+                    shutil.copy2(src, link / src.name)
 
         print("[3/4] Compiling 3DS assets via cinnamon-preprocessor...")
         romfs_dir = tmp_dir / "romfs"
