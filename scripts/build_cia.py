@@ -202,7 +202,9 @@ def build_font_sheet(
         scale = 1
         sheet_w, sheet_h = 4096, 256
         line_h, baseline = 16, 12
-        use_orig_ascii = False
+        # Carry over the original ASCII glyphs here as well: this font's space is
+        # 9px wide, and regenerating it from the BDF yields 4px and squashes spacing.
+        use_orig_ascii = True
     elif fi == 2:
         scale = 1
         sheet_w, sheet_h = 4096, 256
@@ -380,6 +382,9 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     for lbl in ("战斗", "行动", "物品", "仁慈", "交谈", "存档"):
         for c in lbl:
             all_codes.add(ord(c))
+    # Printable ASCII must always be present: the game's own fonts have glyphs at
+    # U+0020..U+007E, and dropping them (e.g. the space) breaks word spacing.
+    all_codes.update(range(0x20, 0x7F))
 
     bdf_map = load_bdf_glyphs(BDF_PATHS, all_codes)
     bdf_map[0x5427] = make_custom_ba()
@@ -426,8 +431,23 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
             txtr_cache[stid] = get_txtr_image(d_en, cmap_en, stid)
 
         cinfo = charsets[str(fi)]
+        # Union the curated charset with whatever the font already had, so glyphs
+        # the original table carries (space, punctuation) are never dropped, and
+        # add printable ASCII. `0` is a table terminator, not a real glyph:
+        # keeping it produces a bogus U+0000 entry in the rebuilt table.
+        font_codes = [c for c in cinfo["codes"] if c != 0]
+        font_codes.extend(c for c in sorted(orig_ascii) if c not in font_codes)
+        font_codes.extend(c for c in range(0x20, 0x7F) if c not in font_codes)
+        # Keep only codepoints we can actually draw: a glyph from the bundled BDF,
+        # a glyph carried over from the original table, the custom `ba`, or space.
+        # The charset JSON carries a few sentinels/noncharacters (U+FFFF, U+1F00,
+        # U+E994 ...) that would otherwise become empty cells in the atlas.
+        font_codes = [
+            c for c in dict.fromkeys(font_codes)
+            if c in orig_ascii or c in bdf_map or c == 0x5427 or c == 0x20
+        ]
         sw, sh, png_bytes, grecords = build_font_sheet(
-            fi, cinfo["codes"], bdf_map, orig_ascii, txtr_cache[stid], tp, fallback_font_path
+            fi, font_codes, bdf_map, orig_ascii, txtr_cache[stid], tp, fallback_font_path
         )
         sx_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sx"]))[0]
         sy_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sy"]))[0]

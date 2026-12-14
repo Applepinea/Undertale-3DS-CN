@@ -629,7 +629,7 @@ FontSheetOut build_font_sheet(
     } else if (fi == 5) {
         scale = 4; sheet_w = 1024; sheet_h = 1024; line_h = 56; baseline = 48; use_orig_ascii = true;
     } else if (fi == 4) {
-        scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 16; baseline = 12; use_orig_ascii = false;
+        scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 16; baseline = 12; use_orig_ascii = true;
     } else if (fi == 2) {
         scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 14; baseline = 12; use_orig_ascii = true;
     } else if (fi == 8) {
@@ -895,6 +895,9 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     for (const char* w : bt_words) {
         for (uint32_t c : utf8_to_codepoints(w)) all_codes.insert(c);
     }
+    // Printable ASCII must survive: the rebuilt table replaces the original one, so
+    // any code we omit (notably U+0020 space) would lose its glyph and break spacing.
+    for (uint32_t c = 0x20; c <= 0x7E; ++c) all_codes.insert(c);
 
     log("加载 Fusion Pixel 12px 点阵字库...");
     std::unordered_map<uint32_t, BdfGlyph> bdf_map;
@@ -945,7 +948,29 @@ bool patch_3ds_data_win(const PatchPaths& paths,
             if (!decode_txtr_png(d_en, txtr_off, tp.stid, txtr_cache[tp.stid], err_msg)) return false;
         }
         const auto& cinfo = charsets.at(fi);
-        FontSheetOut fo = build_font_sheet(fi, cinfo.codes, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
+        std::vector<uint32_t> font_codes;
+        std::unordered_set<uint32_t> seen;
+        for (uint32_t c : cinfo.codes) {
+            if (c != 0 && seen.insert(c).second) font_codes.push_back(c);
+        }
+        std::vector<uint32_t> ascii_keys;
+        for (const auto& kv : orig_ascii) ascii_keys.push_back(kv.first);
+        std::sort(ascii_keys.begin(), ascii_keys.end());
+        for (uint32_t c : ascii_keys) {
+            if (seen.insert(c).second) font_codes.push_back(c);
+        }
+        for (uint32_t c = 0x20; c <= 0x7E; ++c) {
+            if (seen.insert(c).second) font_codes.push_back(c);
+        }
+        // Keep only drawable codepoints; the charset JSON carries sentinels such as
+        // U+FFFF / U+1F00 that would otherwise become empty cells in the atlas.
+        std::vector<uint32_t> drawable;
+        for (uint32_t c : font_codes) {
+            if (orig_ascii.count(c) || bdf_map.count(c) || c == 0x5427 || c == 0x20) {
+                drawable.push_back(c);
+            }
+        }
+        FontSheetOut fo = build_font_sheet(fi, drawable, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
         float sx_f = (fi == 4) ? 1.75f : cinfo.sx;
         float sy_f = (fi == 4) ? 1.75f : cinfo.sy;
         fo.sx_val = float_to_u32(sx_f);
@@ -1062,7 +1087,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         const auto& cinfo = charsets.at(fi);
         uint32_t glyph_cnt = static_cast<uint32_t>(fo.records.size());
         uint32_t max_code = 0;
-        for (uint32_t c : cinfo.codes) max_code = std::max(max_code, c);
+        for (const auto& r : fo.records) max_code = std::max(max_code, uint32_t(r.ch));
 
         uint32_t new_fp = extra_font_base + static_cast<uint32_t>(extra_font_blob.size());
         wr_u32(d_en, f_off + 4 + fi * 4, new_fp);
