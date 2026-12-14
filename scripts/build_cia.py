@@ -21,7 +21,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    print("ERROR: 缺少 Pillow，请先安装：pip install pillow", file=sys.stderr)
+    sys.exit(1)
 
 EXPECTED_PC_SHA256 = "b718f8223a5bb31979ffeed10be6140c857b882fc0d0462b89d6287ae38c81c7"
 TITLE_ID = "00040000055D7400"
@@ -38,6 +42,30 @@ BDF_PATHS = [
     FONTS_DIR / "fusion-pixel-12px-proportional-latin.bdf",
     FONTS_DIR / "fusion-pixel-12px-proportional-ja.bdf",
 ]
+
+
+def tool_path(name: str) -> Path:
+    """Resolve a bundled tool, tolerating the .exe suffix on Windows."""
+    direct = BIN_DIR / name
+    if direct.exists():
+        return direct
+    if os.name == "nt":
+        for cand in (BIN_DIR / (name + ".exe"), BIN_DIR / (name + ".EXE")):
+            if cand.exists():
+                return cand
+    return direct
+
+
+def require_tool(name: str) -> Path:
+    p = tool_path(name)
+    if not p.exists():
+        print(f"ERROR: 缺少构建工具 {p.name}，请确认它位于 {BIN_DIR}", file=sys.stderr)
+        print(f"       （发布包中的 bin/ 已自带该工具；自行从源码构建时需手动放入）", file=sys.stderr)
+        sys.exit(1)
+    if os.name != "nt" and not os.access(p, os.X_OK):
+        print(f"ERROR: {p} 没有可执行权限。请运行: chmod +x {p}", file=sys.stderr)
+        sys.exit(1)
+    return p
 
 
 def sha256_file(path: Path) -> str:
@@ -356,7 +384,21 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     bdf_map = load_bdf_glyphs(BDF_PATHS, all_codes)
     bdf_map[0x5427] = make_custom_ba()
 
-    fallback_font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+    # Optional last-resort font for codepoints absent from the bundled BDF files.
+    # Only a few stray codes hit this; when the font is missing those glyphs are
+    # simply left blank rather than aborting the build.
+    fallback_font_path = os.environ.get("UT3DS_CN_FALLBACK_FONT", "")
+    if not fallback_font_path:
+        for _cand in (
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/System/Library/Fonts/PingFang.ttc",
+            "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/simhei.ttf",
+        ):
+            if os.path.exists(_cand):
+                fallback_font_path = _cand
+                break
 
     # Build 6 font sheets
     en_font_indices = [1, 2, 4, 5, 8, 9]
@@ -791,10 +833,18 @@ def main():
     parser.add_argument("--no-cia", action="store_true", help="Skip CIA build (only output romfs / LayeredFS)")
     args = parser.parse_args()
 
-    xdelta_bin = shutil.which("xdelta3")
-    if not xdelta_bin:
-        print("ERROR: xdelta3 not found in PATH. Install xdelta3 first.", file=sys.stderr)
-        sys.exit(1)
+    xdelta_bin = tool_path("xdelta3")
+    if not xdelta_bin.exists():
+        found = shutil.which("xdelta3")
+        if not found:
+            print("ERROR: 未找到 xdelta3。", file=sys.stderr)
+            print("       发布包的 bin/ 中若没有 xdelta3，请先安装：", file=sys.stderr)
+            print("         Debian/Ubuntu: sudo apt install xdelta3", file=sys.stderr)
+            print("         Fedora:        sudo dnf install xdelta", file=sys.stderr)
+            print("         macOS:         brew install xdelta", file=sys.stderr)
+            sys.exit(1)
+        xdelta_bin = Path(found)
+    xdelta_bin = str(xdelta_bin)
 
     in_path = Path(args.input).resolve()
     if in_path.is_dir():
@@ -805,7 +855,8 @@ def main():
         pc_dir = in_path.parent
 
     if not pc_data.exists():
-        print(f"ERROR: data.win not found at {pc_data}", file=sys.stderr)
+        print(f"ERROR: 未找到 data.win —— {pc_data}", file=sys.stderr)
+        print("       请传入正版 Steam 版 UNDERTALE 安装目录，或直接传入 data.win 文件。", file=sys.stderr)
         sys.exit(1)
 
     digest = sha256_file(pc_data)
@@ -831,14 +882,21 @@ def main():
         print("[2/4] Injecting Simplified Chinese text, Fusion Pixel fonts & battle buttons...")
         patch_data_win(ds_data, cn_data)
 
-        # Link PC mus/ if present so cinnamon-preprocessor can encode streamed.bin
+        # Provide PC mus/ to cinnamon-preprocessor so it can encode streamed.bin.
+        # Prefer a symlink (cheap), but fall back to copying: on Windows a symlink
+        # needs administrator rights or Developer Mode, and on some filesystems
+        # (FAT/exFAT SD cards) symlinks are not supported at all.
         has_mus = (pc_dir / "mus").is_dir()
         if has_mus:
-            (cn_data_dir / "mus").symlink_to(pc_dir / "mus")
+            link = cn_data_dir / "mus"
+            try:
+                link.symlink_to(pc_dir / "mus", target_is_directory=True)
+            except (OSError, NotImplementedError):
+                shutil.copytree(pc_dir / "mus", link)
 
         print("[3/4] Compiling 3DS assets via cinnamon-preprocessor...")
         romfs_dir = tmp_dir / "romfs"
-        preproc_cmd = [str(BIN_DIR / "cinnamon-preprocessor"), str(cn_data_dir if has_mus else cn_data), "--target", "3ds", "-o", str(romfs_dir)]
+        preproc_cmd = [str(require_tool("cinnamon-preprocessor")), str(cn_data_dir if has_mus else cn_data), "--target", "3ds", "-o", str(romfs_dir)]
         if has_mus:
             preproc_cmd.append("--music-adpcm")
         subprocess.run(preproc_cmd, check=True)
@@ -873,10 +931,11 @@ def main():
             cxi_bin = tmp_dir / "undertale_cn.cxi"
             cia_out = out_dir / "UNDERTALE_CN.cia"
 
-            subprocess.run([str(BIN_DIR / "3dstool"), "-cvtf", "exefs", str(exefs_bin), "--header", str(RUNTIME_DIR / "exefs_hdr.bin"), "--exefs-dir", str(exefs_dir)], check=True)
-            subprocess.run([str(BIN_DIR / "3dstool"), "-cvtf", "romfs", str(romfs_bin), "--romfs-dir", str(romfs_dir)], check=True)
+            dstool = str(require_tool("3dstool"))
+            subprocess.run([dstool, "-cvtf", "exefs", str(exefs_bin), "--header", str(RUNTIME_DIR / "exefs_hdr.bin"), "--exefs-dir", str(exefs_dir)], check=True)
+            subprocess.run([dstool, "-cvtf", "romfs", str(romfs_bin), "--romfs-dir", str(romfs_dir)], check=True)
             subprocess.run([
-                str(BIN_DIR / "3dstool"), "-cvtf", "cxi", str(cxi_bin),
+                dstool, "-cvtf", "cxi", str(cxi_bin),
                 "--header", str(RUNTIME_DIR / "ncch.bin"),
                 "--exh", str(RUNTIME_DIR / "exh.bin"),
                 "--logo", str(RUNTIME_DIR / "logo.bin"),
@@ -884,7 +943,7 @@ def main():
                 "--romfs", str(romfs_bin),
                 "--not-encrypt",
             ], check=True)
-            subprocess.run([str(BIN_DIR / "makerom"), "-ignoresign", "-f", "cia", "-o", str(cia_out), "-i", f"{cxi_bin}:0:0"], check=True)
+            subprocess.run([str(require_tool("makerom")), "-ignoresign", "-f", "cia", "-o", str(cia_out), "-i", f"{cxi_bin}:0:0"], check=True)
             print(f"SUCCESS: {cia_out} ({cia_out.stat().st_size // (1024*1024)} MiB)")
 
 

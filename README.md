@@ -51,13 +51,23 @@ cmake --build build -j
 
 仓库附带 GitHub Actions 工作流（`.github/workflows/build.yml`），在 `ubuntu-latest` 上安装 `mingw-w64` 交叉编译并校验产物，可用于确认 Windows 端始终可编译。
 
-#### Python CLI（Linux）
+#### Python CLI（Linux / macOS / Windows）
 
-需安装 Python 3、`pillow` 与 `xdelta3`，并将对应平台的 `cinnamon-preprocessor`、`3dstool`、`makerom` 放入 `bin/`：
+**从 Release 下载的 `undertale_3ds_cn_builder.zip` 已自带全部工具**，解压后只需补 Python 依赖：
+
+```bash
+sudo apt install xdelta3        # xdelta3 不在发布包内，需系统安装
+pip install pillow
+python3 build_cia.py /path/to/UNDERTALE -o ./output --layeredfs
+```
+
+若从本仓库源码使用，则需自行把对应平台的 `cinnamon-preprocessor`、`3dstool`、`makerom`、`xdelta3` 放入 `bin/`：
 
 ```bash
 python3 scripts/build_cia.py <Steam游戏目录或data.win路径> -o ./output --layeredfs
 ```
+
+> **Windows 上也能直接用这个 Python 脚本**：`bin/` 里的 `.exe` 会被自动识别。注意 `mus/` 在 Windows 上若没有符号链接权限，脚本会自动改为复制目录，不会失败。
 
 ### 目录结构
 
@@ -200,13 +210,23 @@ cmake --build build -j
 
 A GitHub Actions workflow (`.github/workflows/build.yml`) cross-compiles both targets on `ubuntu-latest` with `mingw-w64` and verifies the produced PE binaries on every push.
 
-#### Python CLI (Linux)
+#### Python CLI (Linux / macOS / Windows)
 
-Requires Python 3, `pillow`, `xdelta3`, and Linux binaries of `cinnamon-preprocessor`, `3dstool`, and `makerom` in `bin/`:
+**The `undertale_3ds_cn_builder.zip` release already bundles every tool** — unzip it and install only the Python side:
+
+```bash
+sudo apt install xdelta3        # xdelta3 is not bundled; install it system-wide
+pip install pillow
+python3 build_cia.py /path/to/UNDERTALE -o ./output --layeredfs
+```
+
+When working from this repository's source, place `cinnamon-preprocessor`, `3dstool`, `makerom` and `xdelta3` for your platform into `bin/` yourself:
 
 ```bash
 python3 scripts/build_cia.py <path-to-undertale-dir-or-data.win> -o ./output --layeredfs
 ```
+
+> **This Python script also runs on Windows**: `.exe` tools in `bin/` are detected automatically. If `mus/` cannot be symlinked (no Developer Mode / admin rights), the script copies the folder instead of failing.
 
 ### Chinese Localization
 
