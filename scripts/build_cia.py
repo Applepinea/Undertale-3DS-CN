@@ -27,9 +27,9 @@ except ImportError:
     print("ERROR: 缺少 Pillow，请先安装：pip install pillow", file=sys.stderr)
     sys.exit(1)
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 # 3DS title version for makerom -ver: (major << 10) | (minor << 4) | micro
-TITLE_VERSION = 1025
+TITLE_VERSION = 1026
 
 EXPECTED_PC_SHA256 = "b718f8223a5bb31979ffeed10be6140c857b882fc0d0462b89d6287ae38c81c7"
 TITLE_ID = "00040000055D7400"
