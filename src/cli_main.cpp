@@ -1,11 +1,18 @@
 #include "patcher_core.hpp"
+#include "version.hpp"
 #include <filesystem>
 #include <iostream>
+#include <string>
 
 namespace fs = std::filesystem;
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-v")) {
+        std::cout << "ut3ds_cn_patcher " UT3DS_CN_VERSION_STR << std::endl;
+        return 0;
+    }
     if (argc < 3) {
+        std::cerr << "ut3ds_cn_patcher " UT3DS_CN_VERSION_STR "\n";
         std::cerr << "Usage: " << argv[0] << " <3ds_ds.data.win> <out_cn.data.win> [assets_root]\n";
         return 1;
     }

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "patcher_core.hpp"
+#include "version.hpp"
 
 namespace fs = std::filesystem;
 
@@ -413,7 +414,7 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
                        L"--not-encrypt"},
                       bin_dir, err_msg) ||
             !run_tool(bin_dir + L"\\makerom.exe",
-                      {L"-ignoresign", L"-f", L"cia", L"-o", cia_out.wstring(), L"-i", cxi_bin.wstring() + L":0:0"},
+                      {L"-ignoresign", L"-f", L"cia", L"-o", cia_out.wstring(), L"-i", cxi_bin.wstring() + L":0:0", L"-ver", UT3DS_CN_TITLE_VERSION_WSTR},
                       bin_dir, err_msg)) {
             cleanup();
             post_done(false, err_msg);
@@ -465,7 +466,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             auto set_font = [](HWND h, HFONT f) { SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE); };
 
-            HWND hTitle = CreateWindowW(L"STATIC", L"UNDERTALE 3DS 汉化双屏版构建器 (Preprocessor)",
+            HWND hTitle = CreateWindowW(L"STATIC", L"UNDERTALE 3DS 汉化双屏版构建器 v" UT3DS_CN_VERSION_WSTR L" (Preprocessor)",
                                         WS_CHILD | WS_VISIBLE, 18, 14, 620, 26, hwnd, nullptr, hInst, nullptr);
             set_font(hTitle, g_app.title_font);
 
@@ -664,7 +665,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     AdjustWindowRect(&rc, style, FALSE);
 
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"UNDERTALE 3DS 汉化双屏版构建器 (Preprocessor)",
+        0, wc.lpszClassName, L"UNDERTALE 3DS 汉化双屏版构建器 v" UT3DS_CN_VERSION_WSTR L" (Preprocessor)",
         style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
         nullptr, nullptr, hInstance, nullptr);
 

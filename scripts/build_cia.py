@@ -27,6 +27,10 @@ except ImportError:
     print("ERROR: 缺少 Pillow，请先安装：pip install pillow", file=sys.stderr)
     sys.exit(1)
 
+__version__ = "1.0.1"
+# 3DS title version for makerom -ver: (major << 10) | (minor << 4) | micro
+TITLE_VERSION = 1025
+
 EXPECTED_PC_SHA256 = "b718f8223a5bb31979ffeed10be6140c857b882fc0d0462b89d6287ae38c81c7"
 TITLE_ID = "00040000055D7400"
 
@@ -1035,8 +1039,9 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Build a Simplified Chinese + Dual-Screen 3DS CIA from official PC UNDERTALE files."
+        description=f"Build a Simplified Chinese + Dual-Screen 3DS CIA from official PC UNDERTALE files. (v{__version__})"
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("input", help="Path to official PC UNDERTALE game folder (containing data.win)")
     parser.add_argument("-o", "--output", default="./output", help="Output directory (default: ./output)")
     parser.add_argument("--layeredfs", action="store_true", help="Also generate Luma3DS LayeredFS folder")
@@ -1146,7 +1151,7 @@ def main():
                 "--romfs", str(romfs_bin),
                 "--not-encrypt",
             ], check=True)
-            subprocess.run([str(require_tool("makerom")), "-ignoresign", "-f", "cia", "-o", str(cia_out), "-i", f"{cxi_bin}:0:0"], check=True)
+            subprocess.run([str(require_tool("makerom")), "-ignoresign", "-f", "cia", "-o", str(cia_out), "-i", f"{cxi_bin}:0:0", "-ver", str(TITLE_VERSION)], check=True)
             print(f"SUCCESS: {cia_out} ({cia_out.stat().st_size // (1024*1024)} MiB)")
 
 

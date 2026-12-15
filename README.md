@@ -8,6 +8,8 @@
 
 基于 [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner) 的《UNDERTALE》3DS 简体中文双屏版构建器（Preprocessor）。
 
+当前版本：**v1.0.1**（[更新日志](#更新日志)）
+
 本仓库**不包含任何《UNDERTALE》版权文件**（原版资源、贴图、音乐或原始 `data.win`）。运行构建器时，程序会读取你本地的正版 Steam `data.win`（v1.08）与背景音乐文件（根目录 `.ogg` 或 `mus/` 目录），完成双屏差分、中文字库与战斗按钮合成、文本注入及资源打包，最终输出可安装的 `.cia` 文件或 Luma3DS LayeredFS 补丁。
 
 ### 主要特性
@@ -59,6 +61,22 @@ Undertale-3DS-CN/
 └── config/               # game_profiles.cfg 与 ignore_3dstool.txt
 ```
 
+### 更新日志
+
+<a id="更新日志"></a>
+
+**v1.0.1**
+
+- 删除 263 条翻译中的不换行空格（U+00A0）。它在 3DS 文本框里会占一个字宽，导致仁慈菜单、对话续行、选项列错位；现按英文原文的空格与列位置对齐。
+- 第 8959 条的“…”在字库中缺字，改为“...”。
+- 地名 RUINS 统一译为“遗迹”（原有 11 处为“废墟”，含存档框地名）。
+- 设置菜单标签去掉字间空格，与同屏其他标签一致；状态页“武器 / 防具 / 金钱 / 还需”冒号前的多余空格已去掉。
+- CIA 标题版本号写为 1.0.1；Windows 程序与 Python 构建器显示版本号（`--version`）。
+
+**v1.0.0**
+
+- 首个公开版本。
+
 ### 参考与致谢
 
 本项目在开发与资源构建过程中参考并使用了以下开源项目与社区成果：
@@ -78,6 +96,8 @@ Undertale-3DS-CN/
 <a id="english"></a>
 
 A Simplified Chinese + Dual-Screen 3DS preprocessor/builder for *UNDERTALE*, powered by [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner).
+
+Current version: **v1.0.1** ([changelog](#changelog))
 
 This repository contains **zero copyrighted *UNDERTALE* assets** (no original sprites, audio, or `data.win`). You supply your own legal Steam copy of *UNDERTALE* (v1.08), and the tool patches it locally into a 3DS-ready `.cia` package and/or Luma3DS LayeredFS mod.
 
@@ -112,6 +132,22 @@ Requires Python 3, `pillow`, `xdelta3`, and Linux binaries of `cinnamon-preproce
 ```bash
 python3 scripts/build_cia.py <path-to-undertale-dir-or-data.win> -o ./output --layeredfs
 ```
+
+### Changelog
+
+<a id="changelog"></a>
+
+**v1.0.1**
+
+- Removed U+00A0 from 263 translation entries. It takes a full cell in the 3DS text box and misaligned the Mercy menu, dialogue continuation lines and choice columns; spacing now follows the English layout.
+- Entry 8959: replaced the missing `…` glyph with `...`.
+- RUINS is now consistently 遗迹 (11 entries, including save-room names, used 废墟).
+- Settings menu labels no longer use inter-character spaces; removed the extra space before the colon on the STAT page.
+- CIA title version set to 1.0.1; the Windows GUI and Python builder report the version (`--version`).
+
+**v1.0.0**
+
+- First public release.
 
 ### Credits & Referenced Projects
 
