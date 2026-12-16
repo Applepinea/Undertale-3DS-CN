@@ -16,6 +16,9 @@ jobs:
 
       - name: Install toolchain
         run: |
+          # The runner image ships a Microsoft apt source that now returns 403 and is unsigned,
+          # which makes apt-get update fail. The toolchain below does not need it.
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mingw-w64 \
