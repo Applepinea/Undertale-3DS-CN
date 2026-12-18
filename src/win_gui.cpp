@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "patcher_core.hpp"
-#include "version.hpp"
 
 namespace fs = std::filesystem;
 
@@ -50,6 +49,7 @@ struct AppState {
     HWND hwnd = nullptr;
     HWND edit_input = nullptr;
     HWND btn_browse_dir = nullptr;
+    HWND btn_browse_file = nullptr;
     HWND edit_output = nullptr;
     HWND btn_browse_out = nullptr;
     HWND chk_cia = nullptr;
@@ -142,6 +142,23 @@ bool pick_folder(HWND owner, const wchar_t* title, std::wstring& out_path) {
         pfd->Release();
     }
     return ok;
+}
+
+bool pick_data_win(HWND owner, std::wstring& out_path) {
+    wchar_t buf[MAX_PATH * 4] = {0};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"GameMaker data.win (data.win)\0data.win\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = sizeof(buf) / sizeof(buf[0]);
+    ofn.lpstrTitle = L"选择正版 UNDERTALE 的 data.win";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        out_path = buf;
+        return true;
+    }
+    return false;
 }
 
 std::wstring quote_arg(const std::wstring& a) {
@@ -251,12 +268,14 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
 
     std::error_code ec;
     fs::path in_path(input_w);
-    if (!fs::is_directory(in_path, ec)) {
-        post_done(false, "请选择正版 UNDERTALE 游戏目录（不支持单独选择文件）: " + wide_to_utf8(in_path.wstring()));
-        return;
+    fs::path pc_data, pc_dir;
+    if (fs::is_directory(in_path, ec)) {
+        pc_dir = in_path;
+        pc_data = in_path / L"data.win";
+    } else {
+        pc_data = in_path;
+        pc_dir = in_path.parent_path();
     }
-    fs::path pc_dir = in_path;
-    fs::path pc_data = pc_dir / L"data.win";
 
     if (!fs::exists(pc_data, ec)) {
         post_done(false, "未找到 data.win: " + wide_to_utf8(pc_data.wstring()));
@@ -319,34 +338,12 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
         return;
     }
 
-    std::vector<fs::path> music_files;
-    auto is_audio_file = [](const fs::path& fp) {
-        std::wstring ext = fp.extension().wstring();
-        for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
-        return ext == L".ogg" || ext == L".wav";
-    };
-    if (fs::is_directory(pc_dir / L"mus", ec)) {
-        for (const auto& entry : fs::directory_iterator(pc_dir / L"mus", ec)) {
-            if (entry.is_regular_file(ec) && is_audio_file(entry.path())) {
-                music_files.push_back(entry.path());
-            }
-        }
-    }
-    for (const auto& entry : fs::directory_iterator(pc_dir, ec)) {
-        if (entry.is_regular_file(ec) && is_audio_file(entry.path())) {
-            music_files.push_back(entry.path());
-        }
-    }
-    bool has_mus = !music_files.empty();
+    bool has_mus = fs::is_directory(pc_dir / L"mus", ec);
     if (has_mus) {
-        post_log("检测到 " + std::to_string(music_files.size()) + " 个正版音乐文件，正在准备流式音频转换...");
-        fs::path dst_mus = cn_in_dir / L"mus";
-        fs::create_directories(dst_mus, ec);
-        for (const auto& mf : music_files) {
-            fs::copy_file(mf, dst_mus / mf.filename(), fs::copy_options::overwrite_existing, ec);
-        }
+        post_log("检测到正版 mus/ 音乐目录，正在准备流式音频转换...");
+        fs::copy(pc_dir / L"mus", cn_in_dir / L"mus", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
     } else {
-        post_log("提示：未检测到 .ogg/.wav 音乐文件，将仅打包内置音效（无背景音乐）。");
+        post_log("提示：未检测到 mus/ 目录，将仅打包内置音效（无背景音乐）。");
     }
 
     // [3/4] cinnamon-preprocessor
@@ -368,9 +365,14 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
 
     fs::create_directories(romfs_dir / L"gfx", ec);
     fs::copy_file(runtime_dir + L"\\debugTinyFont.t3x", romfs_dir / L"gfx" / L"debugTinyFont.t3x", fs::copy_options::overwrite_existing, ec);
-    fs::copy_file(runtime_dir + L"\\loadingDog.t3x", romfs_dir / L"gfx" / L"loadingDog.t3x", fs::copy_options::overwrite_existing, ec);
-    for (const wchar_t* unused_name : {L"credits.txt", L"options.ini", L"splash.png"}) {
-        fs::remove(romfs_dir / unused_name, ec);
+    if (fs::exists(pc_dir / L"credits.txt", ec)) {
+        fs::copy_file(pc_dir / L"credits.txt", romfs_dir / L"credits.txt", fs::copy_options::overwrite_existing, ec);
+    }
+    if (fs::exists(pc_dir / L"options.ini", ec)) {
+        fs::copy_file(pc_dir / L"options.ini", romfs_dir / L"options.ini", fs::copy_options::overwrite_existing, ec);
+    } else {
+        std::ofstream opt_out(romfs_dir / L"options.ini", std::ios::binary);
+        opt_out << "[Windows]\r\nCreateTexturesOnDemand=0\r\n";
     }
 
     if (make_layeredfs || !make_cia) {
@@ -391,7 +393,6 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
         fs::create_directories(exefs_dir, ec);
         fs::copy_file(runtime_dir + L"\\code.bin", exefs_dir / L"code.bin", fs::copy_options::overwrite_existing, ec);
         fs::copy_file(runtime_dir + L"\\icon.icn", exefs_dir / L"icon.icn", fs::copy_options::overwrite_existing, ec);
-        fs::copy_file(runtime_dir + L"\\banner.bnr", exefs_dir / L"banner.bnr", fs::copy_options::overwrite_existing, ec);
 
         fs::path exefs_bin = tmp_dir / L"exefs.bin";
         fs::path romfs_bin = tmp_dir / L"romfs.bin";
@@ -414,7 +415,7 @@ void worker_thread(std::wstring input_w, std::wstring output_w, bool make_cia, b
                        L"--not-encrypt"},
                       bin_dir, err_msg) ||
             !run_tool(bin_dir + L"\\makerom.exe",
-                      {L"-ignoresign", L"-f", L"cia", L"-o", cia_out.wstring(), L"-i", cxi_bin.wstring() + L":0:0", L"-ver", UT3DS_CN_TITLE_VERSION_WSTR},
+                      {L"-ignoresign", L"-f", L"cia", L"-o", cia_out.wstring(), L"-i", cxi_bin.wstring() + L":0:0"},
                       bin_dir, err_msg)) {
             cleanup();
             post_done(false, err_msg);
@@ -441,6 +442,7 @@ void append_log(const std::wstring& line) {
 void set_controls_enabled(bool en) {
     EnableWindow(g_app.edit_input, en);
     EnableWindow(g_app.btn_browse_dir, en);
+    EnableWindow(g_app.btn_browse_file, en);
     EnableWindow(g_app.edit_output, en);
     EnableWindow(g_app.btn_browse_out, en);
     EnableWindow(g_app.chk_cia, en);
@@ -466,27 +468,32 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             auto set_font = [](HWND h, HFONT f) { SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE); };
 
-            HWND hTitle = CreateWindowW(L"STATIC", L"UNDERTALE 3DS 汉化双屏版构建器 v" UT3DS_CN_VERSION_WSTR L" (Preprocessor)",
+            HWND hTitle = CreateWindowW(L"STATIC", L"UNDERTALE 3DS 汉化双屏版构建器 (Preprocessor)",
                                         WS_CHILD | WS_VISIBLE, 18, 14, 620, 26, hwnd, nullptr, hInst, nullptr);
             set_font(hTitle, g_app.title_font);
 
-            HWND hSub = CreateWindowW(L"STATIC", L"选择正版 PC Steam 游戏目录，自动完成双屏补丁、简体中文化与 CIA 打包（无版权资源）",
+            HWND hSub = CreateWindowW(L"STATIC", L"选择正版 PC Steam 目录或 data.win，自动完成双屏补丁、简体中文化与 CIA 打包（无版权资源）",
                                       WS_CHILD | WS_VISIBLE, 18, 42, 620, 20, hwnd, nullptr, hInst, nullptr);
             set_font(hSub, g_app.ui_font);
 
-            HWND hLblIn = CreateWindowW(L"STATIC", L"正版游戏目录：",
+            HWND hLblIn = CreateWindowW(L"STATIC", L"正版游戏目录 / data.win：",
                                         WS_CHILD | WS_VISIBLE, 18, 76, 180, 20, hwnd, nullptr, hInst, nullptr);
             set_font(hLblIn, g_app.ui_font);
 
             g_app.edit_input = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                               18, 98, 528, 26, hwnd, reinterpret_cast<HMENU>(IDC_EDIT_INPUT), hInst, nullptr);
+                                               18, 98, 430, 26, hwnd, reinterpret_cast<HMENU>(IDC_EDIT_INPUT), hInst, nullptr);
             set_font(g_app.edit_input, g_app.ui_font);
 
             g_app.btn_browse_dir = CreateWindowW(L"BUTTON", L"选择目录...",
                                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                                 552, 97, 90, 28, hwnd, reinterpret_cast<HMENU>(IDC_BTN_BROWSE_DIR), hInst, nullptr);
+                                                 456, 97, 90, 28, hwnd, reinterpret_cast<HMENU>(IDC_BTN_BROWSE_DIR), hInst, nullptr);
             set_font(g_app.btn_browse_dir, g_app.ui_font);
+
+            g_app.btn_browse_file = CreateWindowW(L"BUTTON", L"选择文件...",
+                                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                                  552, 97, 90, 28, hwnd, reinterpret_cast<HMENU>(IDC_BTN_BROWSE_FILE), hInst, nullptr);
+            set_font(g_app.btn_browse_file, g_app.ui_font);
 
             HWND hLblOut = CreateWindowW(L"STATIC", L"输出目录：",
                                          WS_CHILD | WS_VISIBLE, 18, 134, 180, 20, hwnd, nullptr, hInst, nullptr);
@@ -524,7 +531,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                                190, 230, 120, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_OPEN_OUT), hInst, nullptr);
             set_font(g_app.btn_open_out, g_app.ui_font);
 
-            g_app.lbl_status = CreateWindowW(L"STATIC", L"就绪 — 请选择正版 Steam 游戏目录",
+            g_app.lbl_status = CreateWindowW(L"STATIC", L"就绪 — 请选择正版 Steam 游戏目录或 data.win",
                                              WS_CHILD | WS_VISIBLE, 18, 276, 624, 20, hwnd, reinterpret_cast<HMENU>(IDC_LBL_STATUS), hInst, nullptr);
             set_font(g_app.lbl_status, g_app.ui_font);
 
@@ -546,6 +553,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (pick_folder(hwnd, L"选择正版 UNDERTALE 游戏目录（含 data.win）", p)) {
                     SetWindowTextW(g_app.edit_input, p.c_str());
                 }
+            } else if (id == IDC_BTN_BROWSE_FILE) {
+                std::wstring p;
+                if (pick_data_win(hwnd, p)) {
+                    SetWindowTextW(g_app.edit_input, p.c_str());
+                }
             } else if (id == IDC_BTN_BROWSE_OUT) {
                 std::wstring p;
                 if (pick_folder(hwnd, L"选择输出目录", p)) {
@@ -563,7 +575,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 std::wstring in_p = get_window_wstr(g_app.edit_input);
                 std::wstring out_p = get_window_wstr(g_app.edit_output);
                 if (in_p.empty()) {
-                    MessageBoxW(hwnd, L"请先选择正版 UNDERTALE 游戏目录！", L"提示", MB_ICONWARNING);
+                    MessageBoxW(hwnd, L"请先选择正版 UNDERTALE 目录或 data.win 文件！", L"提示", MB_ICONWARNING);
                     return 0;
                 }
                 if (out_p.empty()) {
@@ -665,7 +677,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     AdjustWindowRect(&rc, style, FALSE);
 
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"UNDERTALE 3DS 汉化双屏版构建器 v" UT3DS_CN_VERSION_WSTR L" (Preprocessor)",
+        0, wc.lpszClassName, L"UNDERTALE 3DS 汉化双屏版构建器 (Preprocessor)",
         style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
         nullptr, nullptr, hInstance, nullptr);
 

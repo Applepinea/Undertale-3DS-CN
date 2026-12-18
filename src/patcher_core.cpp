@@ -513,224 +513,16 @@ struct RgbaImage {
     }
 };
 
-// Deterministic RGBA PNG encoder shared with the Python builder.
-// Uses PNG filter 0 and a fixed-Huffman DEFLATE stream with RLE matches
-// (distance 1). Both implementations emit the exact same bit stream.
-namespace {
-struct BitWriter {
-    std::vector<uint8_t> buf;
-    unsigned cur = 0;
-    int nbits = 0;
-    void write(uint32_t value, int n) {
-        for (int i = 0; i < n; ++i) {
-            cur |= ((value >> i) & 1u) << nbits;
-            ++nbits;
-            if (nbits == 8) { buf.push_back(uint8_t(cur)); cur = 0; nbits = 0; }
-        }
-    }
-    std::vector<uint8_t> finish() {
-        if (nbits) { buf.push_back(uint8_t(cur)); cur = 0; nbits = 0; }
-        return buf;
-    }
-};
-uint32_t rev_bits(uint32_t v, int n) {
-    uint32_t r = 0;
-    for (int i = 0; i < n; ++i) { r = (r << 1) | (v & 1u); v >>= 1; }
-    return r;
-}
-void emit_lit(BitWriter& bw, uint32_t sym) {
-    uint32_t code; int bits;
-    if (sym <= 143) { code = 0x30u + sym; bits = 8; }
-    else if (sym <= 255) { code = 0x190u + (sym - 144); bits = 9; }
-    else if (sym <= 279) { code = sym - 256; bits = 7; }
-    else { code = 0xC0u + (sym - 280); bits = 8; }
-    bw.write(rev_bits(code, bits), bits);
-}
-void emit_match(BitWriter& bw, uint32_t length) {
-    static const uint32_t LEN_BASE[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
-    static const int LEN_EXTRA[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
-    int idx = 0;
-    for (int i = 28; i >= 0; --i) { if (length >= LEN_BASE[i]) { idx = i; break; } }
-    emit_lit(bw, 257u + idx);
-    if (LEN_EXTRA[idx]) bw.write(length - LEN_BASE[idx], LEN_EXTRA[idx]);
-    bw.write(0, 5);
-}
-uint32_t crc32_bytes(const uint8_t* data, size_t n) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; ++i) {
-        crc ^= data[i];
-        for (int k = 0; k < 8; ++k) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
-}
-uint32_t adler32_bytes(const uint8_t* data, size_t n) {
-    uint32_t a = 1, b = 0;
-    for (size_t i = 0; i < n; ++i) {
-        a = (a + data[i]) % 65521u;
-        b = (b + a) % 65521u;
-    }
-    return (b << 16) | a;
-}
-void push_be32(std::vector<uint8_t>& out, uint32_t v) {
-    out.push_back(uint8_t(v >> 24));
-    out.push_back(uint8_t(v >> 16));
-    out.push_back(uint8_t(v >> 8));
-    out.push_back(uint8_t(v));
-}
-void push_chunk(std::vector<uint8_t>& out, const char* tag, const std::vector<uint8_t>& payload) {
-    push_be32(out, uint32_t(payload.size()));
-    size_t tag_pos = out.size();
-    out.insert(out.end(), tag, tag + 4);
-    out.insert(out.end(), payload.begin(), payload.end());
-    // crc over tag + payload
-    std::vector<uint8_t> tmp;
-    tmp.insert(tmp.end(), tag, tag + 4);
-    tmp.insert(tmp.end(), payload.begin(), payload.end());
-    push_be32(out, crc32_bytes(tmp.data(), tmp.size()));
-}
+void stb_write_cb(void* ctx, void* data, int size) {
+    auto* buf = static_cast<std::vector<uint8_t>*>(ctx);
+    const auto* p = static_cast<const uint8_t*>(data);
+    buf->insert(buf->end(), p, p + size);
 }
 
 std::vector<uint8_t> encode_png(const RgbaImage& img) {
-    int w = img.w, h = img.h;
-    size_t stride = size_t(w) * 4;
-    std::vector<uint8_t> data;
-    data.reserve(size_t(h) * (stride + 1));
-    std::vector<uint8_t> prev_row(stride, 0);
-    for (int y = 0; y < h; ++y) {
-        data.push_back(2); // PNG Up filter
-        const uint8_t* row = img.px.data() + size_t(y) * stride;
-        for (size_t i = 0; i < stride; ++i) {
-            data.push_back(uint8_t(row[i] - prev_row[i]));
-        }
-        prev_row.assign(row, row + stride);
-    }
-
-    static const uint32_t LEN_BASE[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
-    static const int LEN_EXTRA[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
-    static const uint32_t DIST_BASE[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
-    static const int DIST_EXTRA[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
-
-    uint32_t lit_code[288];
-    int lit_bits[288];
-    for (int sym = 0; sym < 288; ++sym) {
-        uint32_t code; int bits;
-        if (sym <= 143) { code = 0x30u + sym; bits = 8; }
-        else if (sym <= 255) { code = 0x190u + (sym - 144); bits = 9; }
-        else if (sym <= 279) { code = sym - 256; bits = 7; }
-        else { code = 0xC0u + (sym - 280); bits = 8; }
-        lit_code[sym] = rev_bits(code, bits);
-        lit_bits[sym] = bits;
-    }
-    uint32_t dist_code[30];
-    for (int d = 0; d < 30; ++d) {
-        dist_code[d] = rev_bits(uint32_t(d), 5);
-    }
-    uint8_t len_lut[259] = {};
-    for (int idx = 0; idx < 29; ++idx) {
-        uint32_t nxt = (idx + 1 < 29) ? LEN_BASE[idx + 1] : 259;
-        for (uint32_t l = LEN_BASE[idx]; l < nxt; ++l) len_lut[l] = uint8_t(idx);
-    }
-
-    std::vector<uint8_t> deflate;
-    deflate.reserve(data.size() / 4);
-    uint64_t cur = 0;
-    int nbits = 0;
-    auto write_bits = [&](uint32_t val, int nb) {
-        cur |= (uint64_t(val) << nbits);
-        nbits += nb;
-        while (nbits >= 8) {
-            deflate.push_back(uint8_t(cur & 0xFFu));
-            cur >>= 8;
-            nbits -= 8;
-        }
-    };
-
-    write_bits(1, 1); // BFINAL
-    write_bits(1, 2); // BTYPE=01 fixed Huffman
-
-    const size_t n = data.size();
-    std::vector<int32_t> head(65536, -1);
-    std::vector<int32_t> prev_link(32768, -1);
-    size_t i = 0;
-    while (i < n) {
-        uint8_t b = data[i];
-        if (i + 3 < n && data[i + 1] == b && data[i + 2] == b && data[i + 3] == b) {
-            write_bits(lit_code[b], lit_bits[b]);
-            ++i;
-            while (i + 2 < n && data[i] == b && data[i + 1] == b && data[i + 2] == b) {
-                size_t l = 3;
-                size_t limit = std::min<size_t>(258, n - i);
-                while (l < limit && data[i + l] == b) ++l;
-                int lidx = len_lut[l];
-                write_bits(lit_code[257 + lidx], lit_bits[257 + lidx]);
-                if (LEN_EXTRA[lidx]) write_bits(uint32_t(l - LEN_BASE[lidx]), LEN_EXTRA[lidx]);
-                write_bits(0, 5);
-                i += l;
-            }
-            continue;
-        }
-        if (i + 2 < n) {
-            uint32_t hval = ((uint32_t(b) << 10) ^ (uint32_t(data[i + 1]) << 5) ^ uint32_t(data[i + 2])) & 0xFFFFu;
-            int32_t p = head[hval];
-            prev_link[i & 32767] = p;
-            head[hval] = int32_t(i);
-            size_t best_len = 2;
-            uint32_t best_dist = 0;
-            size_t limit = std::min<size_t>(258, n - i);
-            int steps = 0;
-            while (p >= 0 && (int64_t(i) - int64_t(p)) < 32768 && steps < 8) {
-                if (data[p] == b && data[p + 1] == data[i + 1] && data[p + 2] == data[i + 2]) {
-                    size_t mlen = 3;
-                    while (mlen < limit && data[size_t(p) + mlen] == data[i + mlen]) ++mlen;
-                    if (mlen > best_len) {
-                        best_len = mlen;
-                        best_dist = uint32_t(i - size_t(p));
-                        if (best_len == limit) break;
-                    }
-                }
-                p = prev_link[size_t(p) & 32767];
-                ++steps;
-            }
-            if (best_len >= 3) {
-                int lidx = len_lut[best_len];
-                write_bits(lit_code[257 + lidx], lit_bits[257 + lidx]);
-                if (LEN_EXTRA[lidx]) write_bits(uint32_t(best_len - LEN_BASE[lidx]), LEN_EXTRA[lidx]);
-                int didx = 29;
-                while (didx > 0 && best_dist < DIST_BASE[didx]) --didx;
-                write_bits(dist_code[didx], 5);
-                if (DIST_EXTRA[didx]) write_bits(best_dist - DIST_BASE[didx], DIST_EXTRA[didx]);
-                i += best_len;
-                continue;
-            }
-        }
-        write_bits(lit_code[b], lit_bits[b]);
-        ++i;
-    }
-    write_bits(lit_code[256], lit_bits[256]);
-    if (nbits) deflate.push_back(uint8_t(cur & 0xFFu));
-
-    std::vector<uint8_t> zstream;
-    zstream.reserve(deflate.size() + 6);
-    zstream.push_back(0x78);
-    zstream.push_back(0x01);
-    zstream.insert(zstream.end(), deflate.begin(), deflate.end());
-    uint32_t ad = adler32_bytes(data.data(), data.size());
-    zstream.push_back(uint8_t(ad >> 24));
-    zstream.push_back(uint8_t(ad >> 16));
-    zstream.push_back(uint8_t(ad >> 8));
-    zstream.push_back(uint8_t(ad));
-
-    std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    std::vector<uint8_t> ihdr;
-    push_be32(ihdr, uint32_t(w));
-    push_be32(ihdr, uint32_t(h));
-    ihdr.push_back(8); ihdr.push_back(6); ihdr.push_back(0); ihdr.push_back(0); ihdr.push_back(0);
-    push_chunk(out, "IHDR", ihdr);
-    push_chunk(out, "IDAT", zstream);
-    std::vector<uint8_t> empty;
-    push_chunk(out, "IEND", empty);
+    std::vector<uint8_t> out;
+    stbi_write_png_compression_level = 9;
+    stbi_write_png_to_func(stb_write_cb, &out, img.w, img.h, 4, img.px.data(), img.w * 4);
     return out;
 }
 
@@ -853,42 +645,7 @@ FontSheetOut build_font_sheet(
     FontSheetOut res;
     res.records.reserve(codes.size());
 
-    // Keep the original ASCII glyphs at their original atlas coordinates and
-    // only pack newly added CJK glyphs into the remaining free space.
-    std::unordered_set<uint32_t> placed_ascii;
-    int ascii_bottom = 0;
-    if (use_orig_ascii) {
-        std::vector<uint32_t> ascii_keys;
-        for (const auto& kv : orig_ascii) ascii_keys.push_back(kv.first);
-        std::sort(ascii_keys.begin(), ascii_keys.end());
-        std::unordered_set<uint32_t> code_set(codes.begin(), codes.end());
-        for (uint32_t akey : ascii_keys) {
-            if (akey > 0x7F || !code_set.count(akey)) continue;
-            const auto& og = orig_ascii.at(akey);
-            if (og.w == 0 || og.h == 0) continue;
-            if (int(og.x) + int(og.w) > sheet_w || int(og.y) + int(og.h) > sheet_h) continue;
-            RgbaImage bmp = orig_sheet_img.crop(orig_tpag.sx + og.x, orig_tpag.sy + og.y, og.w, og.h);
-            atlas.blit(bmp, og.x, og.y);
-            res.records.push_back(GlyphRecord{
-                akey,
-                og.x,
-                og.y,
-                og.w,
-                og.h,
-                og.shift,
-                og.off,
-            });
-            placed_ascii.insert(akey);
-            ascii_bottom = std::max(ascii_bottom, int(og.y) + int(og.h));
-        }
-    }
-    if (!placed_ascii.empty()) {
-        px_x = 2;
-        px_y = ascii_bottom + 2;
-    }
-
     for (uint32_t ch : codes) {
-        if (placed_ascii.count(ch)) continue;
         RgbaImage g_img;
         int gw = 4 * scale;
         int gh = line_h;
@@ -921,13 +678,6 @@ FontSheetOut build_font_sheet(
             gw = std::max(1, sbw);
             gh = line_h;
             g_img.init(gw, gh);
-            // Mirror PIL's RGBA paste: whole cell RGB=255, only alpha carries ink.
-            for (size_t i = 0; i < g_img.px.size(); i += 4) {
-                g_img.px[i + 0] = 255;
-                g_img.px[i + 1] = 255;
-                g_img.px[i + 2] = 255;
-                g_img.px[i + 3] = 0;
-            }
             int y_dst = std::max(0, std::min(gh - sbh, baseline - (bg.by + bg.bh) * scale));
             for (int sy = 0; sy < sbh; ++sy) {
                 int dy = y_dst + sy;
@@ -936,8 +686,13 @@ FontSheetOut build_font_sheet(
                 for (int sx = 0; sx < sbw; ++sx) {
                     int src_x = sx / scale;
                     uint8_t a = bg.alpha[size_t(src_y) * size_t(bg.bw) + size_t(src_x)];
-                    size_t di = (size_t(dy) * size_t(gw) + size_t(sx)) * 4;
-                    g_img.px[di + 3] = a;
+                    if (a > 0) {
+                        size_t di = (size_t(dy) * size_t(gw) + size_t(sx)) * 4;
+                        g_img.px[di + 0] = 255;
+                        g_img.px[di + 1] = 255;
+                        g_img.px[di + 2] = 255;
+                        g_img.px[di + 3] = a;
+                    }
                 }
             }
             shift = (ch > 0x7F) ? (bg.dwidth * scale) : std::max(gw + 1, bg.dwidth * scale);
@@ -1190,18 +945,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
             if (!decode_txtr_png(d_en, txtr_off, tp.stid, txtr_cache[tp.stid], err_msg)) return false;
         }
         const auto& cinfo = charsets.at(fi);
-        std::vector<uint32_t> fixed_codes;
-        fixed_codes.reserve(cinfo.codes.size() + 2);
-        std::unordered_set<uint32_t> seen_codes;
-        for (uint32_t c : cinfo.codes) {
-            if (c == 0) continue;
-            if (fi == 5 && c == 0x00C0) continue;
-            if (seen_codes.insert(c).second) fixed_codes.push_back(c);
-        }
-        if (seen_codes.insert(0x20).second) fixed_codes.push_back(0x20);
-        if (seen_codes.insert(0x21).second) fixed_codes.push_back(0x21);
-        std::sort(fixed_codes.begin(), fixed_codes.end());
-        FontSheetOut fo = build_font_sheet(fi, fixed_codes, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
+        FontSheetOut fo = build_font_sheet(fi, cinfo.codes, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
         float sx_f = (fi == 4) ? 1.75f : cinfo.sx;
         float sy_f = (fi == 4) ? 1.75f : cinfo.sy;
         fo.sx_val = float_to_u32(sx_f);
@@ -1305,58 +1049,6 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         write_tpag(d_en, tp_off, nr);
     }
 
-    std::vector<uint8_t> v10_font_override;
-    {
-        std::string v10_path;
-        std::string fp = paths.font_charsets_json;
-        size_t p1 = fp.find_last_of("/\\");
-        if (p1 != std::string::npos) {
-            std::string dir1 = fp.substr(0, p1);
-            size_t p2 = dir1.find_last_of("/\\");
-            if (p2 != std::string::npos) {
-                char sep = dir1[p2];
-                v10_path = dir1.substr(0, p2 + 1) + "runtime" + sep + "v10_assets.bin";
-            } else {
-                v10_path = "runtime/v10_assets.bin";
-            }
-        }
-        std::vector<uint8_t> vdata;
-        std::string verr;
-        if (!v10_path.empty() && read_file_bytes(v10_path, vdata, verr) &&
-            vdata.size() >= 12 && std::memcmp(vdata.data(), "UTV1", 4) == 0) {
-            size_t vp = 4;
-            uint32_t flen = rd_u32(vdata, vp); vp += 4;
-            if (vp + flen <= vdata.size()) {
-                v10_font_override.assign(vdata.begin() + vp, vdata.begin() + vp + flen);
-                vp += flen;
-            }
-            if (vp + 4 <= vdata.size()) {
-                uint32_t tcnt = rd_u32(vdata, vp); vp += 4;
-                uint32_t tp_cnt = rd_u32(d_en, tpag_off);
-                for (uint32_t ti = 0; ti < tcnt && vp + 26 <= vdata.size(); ++ti) {
-                    uint32_t tidx = rd_u32(vdata, vp); vp += 4;
-                    if (tidx < tp_cnt) {
-                        uint32_t tptr = rd_u32(d_en, tpag_off + 4 + tidx * 4);
-                        std::memcpy(d_en.data() + tptr, vdata.data() + vp, 22);
-                    }
-                    vp += 22;
-                }
-            }
-            if (vp + 4 <= vdata.size()) {
-                uint32_t xcnt = rd_u32(vdata, vp); vp += 4;
-                for (uint32_t xi = 0; xi < xcnt && vp + 8 <= vdata.size(); ++xi) {
-                    uint32_t xidx = rd_u32(vdata, vp); vp += 4;
-                    uint32_t xlen = rd_u32(vdata, vp); vp += 4;
-                    if (vp + xlen > vdata.size()) break;
-                    if (xidx >= en_txtr_cnt && (xidx - en_txtr_cnt) < extra_pngs.size()) {
-                        extra_pngs[xidx - en_txtr_cnt].assign(vdata.begin() + vp, vdata.begin() + vp + xlen);
-                    }
-                    vp += xlen;
-                }
-            }
-        }
-    }
-
     // Build extra_font_blob
     std::vector<uint8_t> extra_font_blob;
     uint32_t font_pad_start = (4 - (f_sz % 4)) % 4;
@@ -1378,14 +1070,14 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 0));
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 4));
         push_u32(extra_font_blob, cinfo.em);
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 12));
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 16));
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 20));
-        push_u32(extra_font_blob, 0xFF5E);
+        push_u32(extra_font_blob, 0);
+        push_u32(extra_font_blob, 0);
+        push_u32(extra_font_blob, 0x01000020);
+        push_u32(extra_font_blob, max_code);
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 28));
         push_u32(extra_font_blob, fo.sx_val);
         push_u32(extra_font_blob, fo.sy_val);
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 40));
+        push_u32(extra_font_blob, 0);
         push_u32(extra_font_blob, glyph_cnt);
 
         size_t glyph_ptrs_pos = extra_font_blob.size();
@@ -1666,9 +1358,6 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     out.insert(out.end(), {'A','U','D','O'});
     push_u32(out, audo_sz);
     out.insert(out.end(), new_audo_buf.begin(), new_audo_buf.end());
-    if (!v10_font_override.empty() && v10_font_override.size() == size_t(f_sz + delta_font)) {
-        std::memcpy(out.data() + f_off, v10_font_override.data(), v10_font_override.size());
-    }
     wr_u32(out, 4, static_cast<uint32_t>(out.size() - 8));
 
     // Patch SCR_TEXTTYPE fnt_plain spacing & vspacing

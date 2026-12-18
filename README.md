@@ -8,9 +8,7 @@
 
 基于 [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner) 的《UNDERTALE》3DS 简体中文双屏版构建器（Preprocessor）。
 
-当前版本：**v1.0.2**（[更新日志](#更新日志)）
-
-本仓库**不包含任何《UNDERTALE》版权文件**（原版资源、贴图、音乐或原始 `data.win`）。运行构建器时，程序会读取你本地的正版 Steam `data.win`（v1.08）与背景音乐文件（根目录 `.ogg` 或 `mus/` 目录），完成双屏差分、中文字库与战斗按钮合成、文本注入及资源打包，最终输出可安装的 `.cia` 文件或 Luma3DS LayeredFS 补丁。
+本仓库**不包含任何《UNDERTALE》版权文件**（原版资源、贴图、音乐或原始 `data.win`）。运行构建器时，程序会读取你本地的正版 Steam `data.win`（v1.08）与 `mus/` 音乐目录，完成双屏差分、中文字库与战斗按钮合成、文本注入及资源打包，最终输出可安装的 `.cia` 文件或 Luma3DS LayeredFS 补丁。
 
 ### 主要特性
 
@@ -24,9 +22,10 @@
 1. 从 Releases 下载打包好的压缩包并解压（或自行按下方说明编译）。
 2. 确保 `bin/` 目录下已放入 Windows 版工具：`cinnamon-preprocessor.exe`、`3dstool.exe`、`makerom.exe`、`xdelta3.exe`（以及 `config/` 下的配置文件）。
 3. 运行 `Undertale3DS_CN_Preprocessor.exe`。
-4. 选择你的 Steam 正版 `UNDERTALE` 安装目录（目录中需包含 `data.win`，程序会自动扫描根目录及 `mus/` 下的背景音乐）。
+4. 选择你的 Steam 正版 `UNDERTALE` 安装目录（包含 `data.win` 与 `mus/`），或单独选择 `data.win`。
 5. 勾选输出格式（`UNDERTALE_CN.cia` 和/或 Luma3DS LayeredFS），点击 **开始构建 (Process)** 等待完成即可。
 
+> 若仅传入 `data.win` 而未提供同级 `mus/` 目录，生成的游戏将只包含内置音效，没有背景音乐。
 
 ### 从源码编译
 
@@ -44,7 +43,7 @@ cmake --build build -j
 需安装 Python 3、`pillow` 与 `xdelta3`，并将对应平台的 `cinnamon-preprocessor`、`3dstool`、`makerom` 放入 `bin/`：
 
 ```bash
-python3 scripts/build_cia.py <Steam游戏目录> -o ./output --layeredfs
+python3 scripts/build_cia.py <Steam游戏目录或data.win路径> -o ./output --layeredfs
 ```
 
 ### 目录结构
@@ -60,34 +59,6 @@ Undertale-3DS-CN/
 ├── runtime/              # Cinnamon 3DS 运行时与通用图标/NCCH 头
 └── config/               # game_profiles.cfg 与 ignore_3dstool.txt
 ```
-
-### 更新日志
-
-<a id="更新日志"></a>
-
-**v1.0.2**
-
-- 修复 MTT 度假村旁布莱蒂和凯蒂的商店选“离开”后卡死：13 条店员台词的结尾符与英文不一致（`/%%` 应为 `/*`），会提前销毁文本框。
-- 修复最终战中拯救托丽尔和艾斯戈尔的迷失灵魂后卡死：原因同上（第 23763 条）。第 24673、26864 条一并改回与英文一致。
-- 第 11288、28486、30537、30538 条结尾多了 `%%`，会提前结束对话、跳过后面的台词，已改回。
-- 补上战斗物品栏中“热狗”“魅力汉堡”“传说英雄”三个短名（原显示英文）。
-- 小花战中灵魂回血时的“希望”贴图重新绘制，原贴图底部被裁掉。
-- “嘻嘻嘻。”（第 12964 条）去掉多余的 `\TF`，该句在小花战、真和平结局等处共用，切换字体会导致叠字。
-- 修正 44 条被错配成其他台词译文的短句（如托丽尔结局对话里的“Do you not?”曾显示为“你知道哪边是左边，对吗？”），以及遗迹里纳普斯特布鲁克“zzz”被填成“强行推开它吗？”选项的问题。
-- 青蛙关于触控笔的台词原为 PC/主机版内容（F4 全屏、边框），按 3DS 版原文重译。
-- CIA 标题版本号写为 1.0.2。
-
-**v1.0.1**
-
-- 删除 263 条翻译中的不换行空格（U+00A0）。它在 3DS 文本框里会占一个字宽，导致仁慈菜单、对话续行、选项列错位；现按英文原文的空格与列位置对齐。
-- 第 8959 条的“…”在字库中缺字，改为“...”。
-- 地名 RUINS 统一译为“遗迹”（原有 11 处为“废墟”，含存档框地名）。
-- 设置菜单标签去掉字间空格，与同屏其他标签一致；状态页“武器 / 防具 / 金钱 / 还需”冒号前的多余空格已去掉。
-- CIA 标题版本号写为 1.0.1；Windows 程序与 Python 构建器显示版本号（`--version`）。
-
-**v1.0.0**
-
-- 首个公开版本。
 
 ### 参考与致谢
 
@@ -109,8 +80,6 @@ Undertale-3DS-CN/
 
 A Simplified Chinese + Dual-Screen 3DS preprocessor/builder for *UNDERTALE*, powered by [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner).
 
-Current version: **v1.0.2** ([changelog](#changelog))
-
 This repository contains **zero copyrighted *UNDERTALE* assets** (no original sprites, audio, or `data.win`). You supply your own legal Steam copy of *UNDERTALE* (v1.08), and the tool patches it locally into a 3DS-ready `.cia` package and/or Luma3DS LayeredFS mod.
 
 ### Features
@@ -124,9 +93,10 @@ This repository contains **zero copyrighted *UNDERTALE* assets** (no original sp
 
 1. Download a release archive (or compile from source and place `cinnamon-preprocessor.exe`, `3dstool.exe`, `makerom.exe`, and `xdelta3.exe` into `bin/`).
 2. Launch `Undertale3DS_CN_Preprocessor.exe`.
-3. Select your Steam *UNDERTALE* folder (containing `data.win`; background music `.ogg` files in either the root folder or `mus/` are detected automatically).
+3. Select your Steam *UNDERTALE* folder (containing `data.win` and `mus/`) or pick `data.win` directly.
 4. Choose your output options (`UNDERTALE_CN.cia` and/or Luma3DS LayeredFS) and click **Start (Process)**.
 
+> Note: If you only provide `data.win` without the `mus/` folder, the output will have sound effects but no background music.
 
 ### Building from Source
 
@@ -144,34 +114,6 @@ Requires Python 3, `pillow`, `xdelta3`, and Linux binaries of `cinnamon-preproce
 ```bash
 python3 scripts/build_cia.py <path-to-undertale-dir-or-data.win> -o ./output --layeredfs
 ```
-
-### Changelog
-
-<a id="changelog"></a>
-
-**v1.0.2**
-
-- Fixed a softlock when leaving Bratty & Catty's shop: 13 shopkeeper lines ended with `/%%` instead of `/*`, destroying the text box too early.
-- Fixed a softlock after saving the Toriel/Asgore Lost Souls in the final battle (entry 23763, same cause). Entries 24673 and 26864 now match the English terminators too.
-- Entries 11288, 28486, 30537 and 30538 had an extra `%%` that ended the conversation early and skipped the following lines.
-- Added the missing battle short names for Hot Dog, GlamBurg and Leg.Hero.
-- Redrew the "希望" (HOPE) sprite used in the Photoshop Flowey fight; the old one was cut off at the bottom.
-- Removed a stray `\TF` from "Hee hee hee." (entry 12964), which is shared by the Flowey fight and the True Pacifist ending.
-- Fixed 44 short lines that had been given the translation of an unrelated longer line ending in the same words, and Napstablook's "zzz" in the Ruins showing the "Move it with force?" prompt.
-- The frogs' stylus lines were translated from the PC/console text (F4 fullscreen, borders); retranslated from the 3DS text.
-- CIA title version set to 1.0.2.
-
-**v1.0.1**
-
-- Removed U+00A0 from 263 translation entries. It takes a full cell in the 3DS text box and misaligned the Mercy menu, dialogue continuation lines and choice columns; spacing now follows the English layout.
-- Entry 8959: replaced the missing `…` glyph with `...`.
-- RUINS is now consistently 遗迹 (11 entries, including save-room names, used 废墟).
-- Settings menu labels no longer use inter-character spaces; removed the extra space before the colon on the STAT page.
-- CIA title version set to 1.0.1; the Windows GUI and Python builder report the version (`--version`).
-
-**v1.0.0**
-
-- First public release.
 
 ### Credits & Referenced Projects
 
