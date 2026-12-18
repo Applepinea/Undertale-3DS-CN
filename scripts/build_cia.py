@@ -27,9 +27,9 @@ except ImportError:
     print("ERROR: 缺少 Pillow，请先安装：pip install pillow", file=sys.stderr)
     sys.exit(1)
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 # 3DS title version for makerom -ver: (major << 10) | (minor << 4) | micro
-TITLE_VERSION = 1027
+TITLE_VERSION = 1028
 
 EXPECTED_PC_SHA256 = "b718f8223a5bb31979ffeed10be6140c857b882fc0d0462b89d6287ae38c81c7"
 TITLE_ID = "00040000055D7400"
@@ -46,6 +46,12 @@ BDF_PATHS = [
     FONTS_DIR / "fusion-pixel-12px-proportional-zh_hans.bdf",
     FONTS_DIR / "fusion-pixel-12px-proportional-latin.bdf",
     FONTS_DIR / "fusion-pixel-12px-proportional-ja.bdf",
+]
+
+BDF10_PATHS = [
+    FONTS_DIR / "papyrus-btl-handdrawn-10x10.bdf",
+    FONTS_DIR / "fusion-pixel-10px-proportional-zh_hans.bdf",
+    FONTS_DIR / "fusion-pixel-10px-proportional-latin.bdf",
 ]
 
 
@@ -373,6 +379,11 @@ def build_font_sheet(
         sheet_w, sheet_h = 4096, 512
         line_h, baseline = 16, 12
         use_orig_ascii = True
+    elif fi == 16:  # fnt_ja_papyrus_btl (Papyrus battle bubble, 10px x2)
+        scale = 2
+        sheet_w, sheet_h = 4096, 512
+        line_h, baseline = 24, 20
+        use_orig_ascii = False
     else:  # fi == 9 (Papyrus)
         scale = 1
         sheet_w, sheet_h = 4096, 512
@@ -567,6 +578,11 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
 
     bdf_map = load_bdf_glyphs(BDF_PATHS, all_codes)
     bdf_map[0x5427] = make_custom_ba()
+    bdf10_codes = set(charsets.get("16", {}).get("codes", []))
+    bdf10_map = load_bdf_glyphs(BDF10_PATHS, bdf10_codes) if bdf10_codes else {}
+    for k in bdf10_codes:
+        if k not in bdf10_map and k in bdf_map:
+            bdf10_map[k] = bdf_map[k]
 
     fallback_candidates = [
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -576,8 +592,8 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     ]
     fallback_font_path = next((c for c in fallback_candidates if os.path.exists(c)), "")
 
-    # Build 6 font sheets
-    en_font_indices = [1, 2, 4, 5, 8, 9]
+    # Build 6 original CN fonts + FONT[16] (fnt_ja_papyrus_btl for Papyrus battle bubbles)
+    en_font_indices = [1, 2, 4, 5, 8, 9, 16]
     f_off, f_sz = cmap_en["FONT"]
     f_cnt = struct.unpack_from("<I", d_en, f_off)[0]
     en_font_ptrs = list(struct.unpack_from(f"<{f_cnt}I", d_en, f_off + 4))
@@ -608,8 +624,9 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
         if fi == 5:
             codes_set.discard(0x00C0)
         fixed_codes = sorted(codes_set)
+        use_bdf = bdf10_map if fi == 16 else bdf_map
         sw, sh, png_bytes, grecords = build_font_sheet(
-            fi, fixed_codes, bdf_map, orig_ascii, txtr_cache[stid], tp, fallback_font_path
+            fi, fixed_codes, use_bdf, orig_ascii, txtr_cache[stid], tp, fallback_font_path
         )
         sx_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sx"]))[0]
         sy_val = struct.unpack("<I", struct.pack("<f", 1.75 if fi == 4 else cinfo["sy"]))[0]
@@ -640,7 +657,7 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     sp = struct.unpack_from(f"<{sc}I", d_en, so + 4)
 
     bt_atlas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-    bt_txtr_id = en_txtr_cnt + len(font_outputs)
+    bt_txtr_id = en_txtr_cnt + 6
     bx, by, row_h = 2, 2, 0
     bt_updated = 0
 
@@ -674,8 +691,14 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
                     break
 
     bt_png = encode_png_deterministic(bt_atlas)
-    extra_pngs = [(sw, sh, pb) for sw, sh, pb, _, _, _ in font_outputs] + [(512, 512, bt_png)]
-    print(f"Generated 6 font sheets + {bt_updated} localized battle button frames")
+    # Keep indices 0..5 = FONT[1,2,4,5,8,9], index 6 = battle buttons (matching v10_assets.bin),
+    # index 7 = FONT[16] (fnt_ja_papyrus_btl).
+    extra_pngs = (
+        [(sw, sh, pb) for sw, sh, pb, _, _, _ in font_outputs[:6]]
+        + [(512, 512, bt_png)]
+        + [(sw, sh, pb) for sw, sh, pb, _, _, _ in font_outputs[6:]]
+    )
+    print(f"Generated {len(font_outputs)} font sheets + {bt_updated} localized battle button frames")
 
     v10_font_override = None
     v10_tpag_overrides = []
@@ -700,11 +723,13 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
                     ew, eh, _ = extra_pngs[rel_idx]
                     extra_pngs[rel_idx] = (ew, eh, xpng)
 
-    # Update FONT TPAGs in-place
+    # Update FONT TPAGs in-place (FONT[16] uses extra_pngs[7], skipping battle button slot 6)
+    font_txtr_slots = [0, 1, 2, 3, 4, 5, 7]
     for k, fi in enumerate(en_font_indices):
+        slot = font_txtr_slots[k]
         tp_off = struct.unpack_from("<I", d_en, en_font_ptrs[fi] + 28)[0]
-        w, h, _ = extra_pngs[k]
-        struct.pack_into("<11H", d_en, tp_off, 0, 0, w, h, 0, 0, w, h, w, h, en_txtr_cnt + k)
+        w, h, _ = extra_pngs[slot]
+        struct.pack_into("<11H", d_en, tp_off, 0, 0, w, h, 0, 0, w, h, w, h, en_txtr_cnt + slot)
 
     if v10_tpag_overrides:
         tp_off_c, _ = cmap_en["TPAG"]
@@ -713,6 +738,27 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
             if 0 <= tidx < tp_cnt:
                 tptr = struct.unpack_from("<I", d_en, tp_off_c + 4 + tidx * 4)[0]
                 d_en[tptr:tptr + 22] = tbytes
+
+    # Extract FONT[1,2,4,5,8,9] metrics & glyph records from v10_assets.bin so FONT[16]
+    # can be appended with its own valid delta_font without losing v10 glyph fixes.
+    v10_font_records = {}
+    if v10_font_override is not None and len(v10_font_override) >= f_sz:
+        v_fcnt = struct.unpack_from("<I", v10_font_override, 0)[0]
+        if v_fcnt == f_cnt:
+            for fi in (1, 2, 4, 5, 8, 9):
+                v_fp = struct.unpack_from("<I", v10_font_override, 4 + fi * 4)[0]
+                rel = v_fp - f_off
+                if 0 <= rel and rel + 48 <= len(v10_font_override):
+                    vu = struct.unpack_from("<12I", v10_font_override, rel)
+                    vgcnt = vu[11]
+                    v_recs = []
+                    for gi in range(vgcnt):
+                        v_gp = struct.unpack_from("<I", v10_font_override, rel + 48 + gi * 4)[0]
+                        grel = v_gp - f_off
+                        ch, gx, gy, gw, gh, shift, off_x, _ = struct.unpack_from("<HHHHHhhH", v10_font_override, grel)
+                        v_recs.append((ch, gx, gy, gw, gh, shift, off_x))
+                    v10_font_records[fi] = (vu, v_recs)
+            print(f"FONT override applied for [1, 2, 4, 5, 8, 9] (v10_len={len(v10_font_override)})")
 
     # Build extra_font_blob
     extra_font_blob = bytearray()
@@ -723,21 +769,30 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     for k, fi in enumerate(en_font_indices):
         en_fp = en_font_ptrs[fi]
         en_u = struct.unpack_from("<12I", d_en, en_fp)
-        _, _, _, grecords, sx_val, sy_val = font_outputs[k]
+        if fi in v10_font_records:
+            vu, grecords = v10_font_records[fi]
+            em_val = vu[2]
+            u3_val, u4_val, u5_val, u6_val = vu[3], vu[4], vu[5], vu[6]
+            sx_val, sy_val = vu[8], vu[9]
+            u10_val = vu[10]
+        else:
+            _, _, _, grecords, sx_val, sy_val = font_outputs[k]
+            em_val = charsets[str(fi)]["em"]
+            u3_val, u4_val, u5_val, u6_val = en_u[3], en_u[4], en_u[5], 0xFF5E
+            u10_val = en_u[10]
         glyph_cnt = len(grecords)
 
         new_fp = extra_font_base + len(extra_font_blob)
         struct.pack_into("<I", d_en, f_off + 4 + fi * 4, new_fp)
 
-        cinfo = charsets[str(fi)]
         hdr = [
             en_u[0], en_u[1],
-            cinfo["em"], en_u[3], en_u[4],
-            en_u[5],
-            0xFF5E,
+            em_val, u3_val, u4_val,
+            u5_val,
+            u6_val,
             en_u[7],
             sx_val, sy_val,
-            en_u[10],
+            u10_val,
             glyph_cnt,
         ]
         extra_font_blob.extend(struct.pack("<12I", *hdr))
@@ -986,8 +1041,7 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
     out.extend(b"STRG"); out.extend(struct.pack("<I", new_strg_sz)); out.extend(orig_strg_bytes)
     out.extend(b"TXTR"); out.extend(struct.pack("<I", new_txtr_sz)); out.extend(new_txtr_buf)
     out.extend(b"AUDO"); out.extend(struct.pack("<I", audo_sz)); out.extend(new_audo_buf)
-    if v10_font_override is not None and len(v10_font_override) == f_sz + delta_font:
-        out[f_off:f_off + len(v10_font_override)] = v10_font_override
+    print(f"FONT chunk final size: {f_sz + delta_font} (orig={f_sz}, delta={delta_font})")
     struct.pack_into("<I", out, 4, len(out) - 8)
 
     # Patch SCR_TEXTTYPE fnt_plain spacing & vspacing
@@ -1030,6 +1084,30 @@ def patch_data_win(ds_data_path: Path, out_data_path: Path):
                             struct.pack_into("<h", out, sp_off, 10)
                             patched += 1
             print(f"Patched SCR_TEXTTYPE blocks: {patched}")
+
+            # Patch Papyrus battle bubble typewriters 22 and 83: myfont 9 -> 16, vspacing 20 -> 22, keep spacing 11
+            pap_patched = []
+            for p in range(bc, end - 0x70, 4):
+                i0 = struct.unpack_from("<I", out, p)[0]
+                if (i0 >> 24) != 0x84:
+                    continue
+                tw = struct.unpack_from("<h", out, p)[0]
+                if tw not in (22, 83):
+                    continue
+                iv = struct.unpack_from("<I", out, p + 0x0C)[0]
+                isp = struct.unpack_from("<I", out, p + 0x14)[0]
+                ifnt = struct.unpack_from("<I", out, p + 0x64)[0]
+                iend = struct.unpack_from("<I", out, p + 0x6C)[0]
+                if ((iv >> 24) == 0x84 and struct.unpack_from("<h", out, p + 0x0C)[0] == 20 and
+                        (isp >> 24) == 0x84 and struct.unpack_from("<h", out, p + 0x14)[0] == 11 and
+                        (ifnt >> 24) == 0x84 and struct.unpack_from("<h", out, p + 0x64)[0] == 9 and
+                        (iend >> 24) == 0x84 and struct.unpack_from("<h", out, p + 0x6C)[0] == 135):
+                    struct.pack_into("<h", out, p + 0x0C, 22)
+                    struct.pack_into("<h", out, p + 0x64, 16)
+                    pap_patched.append((tw, p, p + 0x0C, p + 0x14, p + 0x64))
+                    print(f"Patched Papyrus battle bubble tw={tw} at 0x{p:x} (vsp=0x{p+0x0c:x}: 20->22, sp=0x{p+0x14:x}: 11, font=0x{p+0x64:x}: 9->16)")
+            if len(pap_patched) != 2 or {x[0] for x in pap_patched} != {22, 83}:
+                raise RuntimeError(f"Expected exactly 2 Papyrus battle bubble blocks (22, 83), got: {pap_patched}")
             break
 
     with open(out_data_path, "wb") as f:

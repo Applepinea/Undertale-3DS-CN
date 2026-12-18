@@ -8,14 +8,14 @@
 
 基于 [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner) 的《UNDERTALE》3DS 简体中文双屏版构建器（Preprocessor）。
 
-当前版本：**v1.0.3**（[更新日志](#更新日志)）
+当前版本：**v1.0.4**（[更新日志](#更新日志)）
 
 本仓库**不包含任何《UNDERTALE》版权文件**（原版资源、贴图、音乐或原始 `data.win`）。运行构建器时，程序会读取你本地的正版 Steam `data.win`（v1.08）与背景音乐文件（根目录 `.ogg` 或 `mus/` 目录），完成双屏差分、中文字库与战斗按钮合成、文本注入及资源打包，最终输出可安装的 `.cia` 文件或 Luma3DS LayeredFS 补丁。
 
 ### 主要特性
 
 - **双屏适配**：通过二进制差分补丁将 PC v1.08 转换为 3DS 双屏布局。
-- **动态字库与贴图合成**：保留原版 `data.win` 中的 ASCII 字形与按钮边框/图标，结合开源的缝合像素字体（Fusion Pixel 12px）在构建时动态生成 6 套字库图集与中文战斗/存档按钮（战斗、行动、物品、仁慈、交谈、存档）。
+- **动态字库与贴图合成**：保留原版 `data.win` 中的 ASCII 字形与按钮边框/图标，结合开源的缝合像素字体（Fusion Pixel 12px / 10px）在构建时动态生成 7 套字库图集与中文战斗/存档按钮（战斗、行动、物品、仁慈、交谈、存档）。
 - **文本汉化与气泡排版修正**：注入全流程简体中文文本，调整了对话框行距与部分小气泡换行，避免文本溢出。
 - **独立图形前端**：Windows 端提供原生 Win32 GUI 程序（参考 Undertale PSP 的 Butterscotch Preprocessor 交互方式），无需额外安装 Python 环境；Linux/macOS 可直接使用 Python CLI 脚本或编译 C++ CLI。
 
@@ -64,6 +64,15 @@ Undertale-3DS-CN/
 ### 更新日志
 
 <a id="更新日志"></a>
+
+**v1.0.4**
+
+- 修复帕派瑞斯战斗气泡中文过小且发灰模糊的问题：利用中文版未使用的日文字体槽 `FONT[16]`（`fnt_ja_papyrus_btl`），以开源 Fusion Pixel 10px proportional 点阵字库按 2 倍像素放大重建（20×20 字格，缩放 1.0，在 640×480 战斗坐标缩小一半显示后正好对应 10 屏幕像素 1:1），不再影响地图上帕派瑞斯的 `fnt_papyrus`（`FONT[9]`）。
+- `SCR_TEXTTYPE` 中帕派瑞斯战斗气泡打字机编号 **22** 和 **83** 的字体从 `9` 改为 `16`，行距 `vspacing` 从 `20` 改为 `22`，字距 `spacing` 保持 `11`。
+- `runtime/v10_assets.bin` 的 `FONT` 覆盖改为仅套用原 6 套字体（`[1, 2, 4, 5, 8, 9]`），保证 `FONT[16]` 与原 6 套字体记录及 `TPAG 2271`（“希望”贴图）全部共存且逐字节一致；`FONT[16]` 纹理页置于 `95`，不与战斗按钮图集（`94`）冲突。
+- Python（`scripts/build_cia.py`）与 C++（`src/patcher_core.cpp`）双构建器完全同步，输出 `data.win` SHA-256 逐字节一致。
+- 新增 `fusion-pixel-10px-proportional-zh_hans.bdf` 与 `fusion-pixel-10px-proportional-latin.bdf`（OFL-1.1）。
+- CIA 标题版本号写为 1.0.4（`TITLE_VERSION = 1028`）。
 
 **v1.0.3**
 
@@ -116,7 +125,7 @@ Undertale-3DS-CN/
 
 A Simplified Chinese + Dual-Screen 3DS preprocessor/builder for *UNDERTALE*, powered by [Cinnamon](https://github.com/Project-Sunshine-Native/cinnamon-runner).
 
-Current version: **v1.0.3** ([changelog](#changelog))
+Current version: **v1.0.4** ([changelog](#changelog))
 
 This repository contains **zero copyrighted *UNDERTALE* assets** (no original sprites, audio, or `data.win`). You supply your own legal Steam copy of *UNDERTALE* (v1.08), and the tool patches it locally into a 3DS-ready `.cia` package and/or Luma3DS LayeredFS mod.
 

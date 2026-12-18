@@ -842,6 +842,8 @@ FontSheetOut build_font_sheet(
         scale = 1; sheet_w = 4096; sheet_h = 256; line_h = 14; baseline = 12; use_orig_ascii = true;
     } else if (fi == 8) {
         scale = 1; sheet_w = 4096; sheet_h = 512; line_h = 16; baseline = 12; use_orig_ascii = true;
+    } else if (fi == 16) { // fnt_ja_papyrus_btl (Papyrus battle bubble, 10px x2)
+        scale = 2; sheet_w = 4096; sheet_h = 512; line_h = 24; baseline = 20; use_orig_ascii = false;
     } else { // fi == 9
         scale = 1; sheet_w = 4096; sheet_h = 512; line_h = 20; baseline = 15; use_orig_ascii = true;
     }
@@ -1141,15 +1143,33 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         for (uint32_t c : utf8_to_codepoints(w)) all_codes.insert(c);
     }
 
-    log("加载 Fusion Pixel 12px 点阵字库...");
+    log("加载 Fusion Pixel 12px / 10px 点阵字库...");
     std::unordered_map<uint32_t, BdfGlyph> bdf_map;
     load_bdf_file(paths.bdf_zh_hans, all_codes, bdf_map);
     load_bdf_file(paths.bdf_latin, all_codes, bdf_map);
     load_bdf_file(paths.bdf_ja, all_codes, bdf_map);
     bdf_map[0x5427] = make_custom_ba();
 
-    log("生成 6 套中文字库贴图...");
-    const int en_font_indices[6] = {1, 2, 4, 5, 8, 9};
+    std::unordered_map<uint32_t, BdfGlyph> bdf10_map;
+    if (charsets.count(16)) {
+        std::string fonts_dir = ".";
+        size_t sl = paths.font_charsets_json.find_last_of("/\\");
+        char sep = '/';
+        if (sl != std::string::npos) {
+            fonts_dir = paths.font_charsets_json.substr(0, sl);
+            sep = paths.font_charsets_json[sl];
+        }
+        std::unordered_set<uint32_t> bdf10_codes(charsets.at(16).codes.begin(), charsets.at(16).codes.end());
+        load_bdf_file(fonts_dir + sep + "papyrus-btl-handdrawn-10x10.bdf", bdf10_codes, bdf10_map);
+        load_bdf_file(fonts_dir + sep + "fusion-pixel-10px-proportional-zh_hans.bdf", bdf10_codes, bdf10_map);
+        load_bdf_file(fonts_dir + sep + "fusion-pixel-10px-proportional-latin.bdf", bdf10_codes, bdf10_map);
+        for (uint32_t k : bdf10_codes) {
+            if (!bdf10_map.count(k) && bdf_map.count(k)) bdf10_map[k] = bdf_map[k];
+        }
+    }
+
+    log("生成 7 套中文字库贴图 (含 FONT[16] 帕派瑞斯战斗气泡)...");
+    const int en_font_indices[7] = {1, 2, 4, 5, 8, 9, 16};
     uint32_t f_off = cmap["FONT"].off;
     uint32_t f_sz = cmap["FONT"].sz;
     uint32_t f_cnt = rd_u32(d_en, f_off);
@@ -1164,7 +1184,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
 
     std::unordered_map<uint16_t, RgbaImage> txtr_cache;
     std::vector<FontSheetOut> font_outputs;
-    font_outputs.reserve(6);
+    font_outputs.reserve(7);
 
     for (int fi : en_font_indices) {
         uint32_t fp = en_font_ptrs[fi];
@@ -1201,7 +1221,8 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         if (seen_codes.insert(0x20).second) fixed_codes.push_back(0x20);
         if (seen_codes.insert(0x21).second) fixed_codes.push_back(0x21);
         std::sort(fixed_codes.begin(), fixed_codes.end());
-        FontSheetOut fo = build_font_sheet(fi, fixed_codes, bdf_map, orig_ascii, txtr_cache[tp.stid], tp);
+        const auto& use_bdf = (fi == 16) ? bdf10_map : bdf_map;
+        FontSheetOut fo = build_font_sheet(fi, fixed_codes, use_bdf, orig_ascii, txtr_cache[tp.stid], tp);
         float sx_f = (fi == 4) ? 1.75f : cinfo.sx;
         float sy_f = (fi == 4) ? 1.75f : cinfo.sy;
         fo.sx_val = float_to_u32(sx_f);
@@ -1231,7 +1252,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
 
     RgbaImage bt_atlas;
     bt_atlas.init(512, 512);
-    uint16_t bt_txtr_id = static_cast<uint16_t>(en_txtr_cnt + font_outputs.size());
+    uint16_t bt_txtr_id = static_cast<uint16_t>(en_txtr_cnt + 6);
     int bx = 2, by = 2, row_h = 0;
     int bt_updated = 0;
 
@@ -1289,19 +1310,24 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         }
     }
 
+    // Keep indices 0..5 = FONT[1,2,4,5,8,9], index 6 = battle buttons (matching v10_assets.bin),
+    // index 7 = FONT[16] (fnt_ja_papyrus_btl).
     std::vector<std::vector<uint8_t>> extra_pngs;
-    extra_pngs.reserve(7);
-    for (const auto& fo : font_outputs) extra_pngs.push_back(fo.png_bytes);
+    extra_pngs.reserve(8);
+    for (int k = 0; k < 6; ++k) extra_pngs.push_back(font_outputs[k].png_bytes);
     extra_pngs.push_back(encode_png(bt_atlas));
-    log("已合成 6 张字库图集与 " + std::to_string(bt_updated) + " 帧本地化按钮。");
+    extra_pngs.push_back(font_outputs[6].png_bytes);
+    log("已合成 " + std::to_string(font_outputs.size()) + " 张字库图集与 " + std::to_string(bt_updated) + " 帧本地化按钮。");
 
-    // Update FONT TPAGs in-place
-    for (int k = 0; k < 6; ++k) {
+    // Update FONT TPAGs in-place (FONT[16] uses extra_pngs[7], skipping battle button slot 6)
+    const int font_txtr_slots[7] = {0, 1, 2, 3, 4, 5, 7};
+    for (int k = 0; k < 7; ++k) {
         int fi = en_font_indices[k];
+        int slot = font_txtr_slots[k];
         uint32_t tp_off = rd_u32(d_en, en_font_ptrs[fi] + 28);
         uint16_t w = static_cast<uint16_t>(font_outputs[k].w);
         uint16_t h = static_cast<uint16_t>(font_outputs[k].h);
-        TpagRect nr{0, 0, w, h, 0, 0, w, h, w, h, static_cast<uint16_t>(en_txtr_cnt + k)};
+        TpagRect nr{0, 0, w, h, 0, 0, w, h, w, h, static_cast<uint16_t>(en_txtr_cnt + slot)};
         write_tpag(d_en, tp_off, nr);
     }
 
@@ -1357,41 +1383,92 @@ bool patch_3ds_data_win(const PatchPaths& paths,
         }
     }
 
+    struct V10FontRec {
+        uint32_t hdr[12];
+        std::vector<GlyphRecord> records;
+    };
+    std::map<int, V10FontRec> v10_font_records;
+    if (!v10_font_override.empty() && v10_font_override.size() >= size_t(f_sz)) {
+        uint32_t v_fcnt = rd_u32(v10_font_override, 0);
+        if (v_fcnt == f_cnt) {
+            const int orig6[6] = {1, 2, 4, 5, 8, 9};
+            for (int fi : orig6) {
+                uint32_t v_fp = rd_u32(v10_font_override, 4 + fi * 4);
+                if (v_fp < f_off) continue;
+                size_t rel = size_t(v_fp - f_off);
+                if (rel + 48 > v10_font_override.size()) continue;
+                V10FontRec rec;
+                for (int hi = 0; hi < 12; ++hi) rec.hdr[hi] = rd_u32(v10_font_override, rel + hi * 4);
+                uint32_t vgcnt = rec.hdr[11];
+                rec.records.reserve(vgcnt);
+                for (uint32_t gi = 0; gi < vgcnt; ++gi) {
+                    uint32_t v_gp = rd_u32(v10_font_override, rel + 48 + gi * 4);
+                    size_t grel = size_t(v_gp - f_off);
+                    rec.records.push_back(GlyphRecord{
+                        rd_u16(v10_font_override, grel + 0),
+                        rd_u16(v10_font_override, grel + 2),
+                        rd_u16(v10_font_override, grel + 4),
+                        rd_u16(v10_font_override, grel + 6),
+                        rd_u16(v10_font_override, grel + 8),
+                        rd_u16(v10_font_override, grel + 10),
+                        rd_i16(v10_font_override, grel + 12),
+                    });
+                }
+                v10_font_records[fi] = std::move(rec);
+            }
+            log("FONT 覆盖已套用 [1, 2, 4, 5, 8, 9] (v10_len=" + std::to_string(v10_font_override.size()) + ")。");
+        }
+    }
+
     // Build extra_font_blob
     std::vector<uint8_t> extra_font_blob;
     uint32_t font_pad_start = (4 - (f_sz % 4)) % 4;
     extra_font_blob.resize(font_pad_start, 0);
     uint32_t extra_font_base = f_off + f_sz;
 
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < 7; ++k) {
         int fi = en_font_indices[k];
         uint32_t en_fp = en_font_ptrs[fi];
         const auto& fo = font_outputs[k];
         const auto& cinfo = charsets.at(fi);
-        uint32_t glyph_cnt = static_cast<uint32_t>(fo.records.size());
-        uint32_t max_code = 0;
-        for (uint32_t c : cinfo.codes) max_code = std::max(max_code, c);
+
+        auto it_v10 = v10_font_records.find(fi);
+        const std::vector<GlyphRecord>& recs = (it_v10 != v10_font_records.end()) ? it_v10->second.records : fo.records;
+        uint32_t glyph_cnt = static_cast<uint32_t>(recs.size());
 
         uint32_t new_fp = extra_font_base + static_cast<uint32_t>(extra_font_blob.size());
         wr_u32(d_en, f_off + 4 + fi * 4, new_fp);
 
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 0));
         push_u32(extra_font_blob, rd_u32(d_en, en_fp + 4));
-        push_u32(extra_font_blob, cinfo.em);
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 12));
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 16));
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 20));
-        push_u32(extra_font_blob, 0xFF5E);
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 28));
-        push_u32(extra_font_blob, fo.sx_val);
-        push_u32(extra_font_blob, fo.sy_val);
-        push_u32(extra_font_blob, rd_u32(d_en, en_fp + 40));
+        if (it_v10 != v10_font_records.end()) {
+            const uint32_t* vh = it_v10->second.hdr;
+            push_u32(extra_font_blob, vh[2]);
+            push_u32(extra_font_blob, vh[3]);
+            push_u32(extra_font_blob, vh[4]);
+            push_u32(extra_font_blob, vh[5]);
+            push_u32(extra_font_blob, vh[6]);
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 28));
+            push_u32(extra_font_blob, vh[8]);
+            push_u32(extra_font_blob, vh[9]);
+            push_u32(extra_font_blob, vh[10]);
+        } else {
+            push_u32(extra_font_blob, cinfo.em);
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 12));
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 16));
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 20));
+            push_u32(extra_font_blob, 0xFF5E);
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 28));
+            push_u32(extra_font_blob, fo.sx_val);
+            push_u32(extra_font_blob, fo.sy_val);
+            push_u32(extra_font_blob, rd_u32(d_en, en_fp + 40));
+        }
         push_u32(extra_font_blob, glyph_cnt);
 
         size_t glyph_ptrs_pos = extra_font_blob.size();
         extra_font_blob.resize(glyph_ptrs_pos + glyph_cnt * 4, 0);
         for (uint32_t gi = 0; gi < glyph_cnt; ++gi) {
-            const auto& r = fo.records[gi];
+            const auto& r = recs[gi];
             uint32_t g_off = extra_font_base + static_cast<uint32_t>(extra_font_blob.size());
             wr_u32(extra_font_blob, glyph_ptrs_pos + gi * 4, g_off);
             push_u16(extra_font_blob, static_cast<uint16_t>(r.ch));
@@ -1566,7 +1643,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     }
 
     size_t pos_ef = font_pad_start;
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < 7; ++k) {
         for (uint32_t fdelta : {0u, 4u, 28u}) {
             uint32_t v = rd_u32(extra_font_blob, pos_ef + fdelta);
             if (v >= shift_threshold) wr_u32(extra_font_blob, pos_ef + fdelta, v + delta_font);
@@ -1666,9 +1743,7 @@ bool patch_3ds_data_win(const PatchPaths& paths,
     out.insert(out.end(), {'A','U','D','O'});
     push_u32(out, audo_sz);
     out.insert(out.end(), new_audo_buf.begin(), new_audo_buf.end());
-    if (!v10_font_override.empty() && v10_font_override.size() == size_t(f_sz + delta_font)) {
-        std::memcpy(out.data() + f_off, v10_font_override.data(), v10_font_override.size());
-    }
+    log("FONT 区块最终长度: " + std::to_string(f_sz + delta_font) + " (orig=" + std::to_string(f_sz) + ", delta=" + std::to_string(delta_font) + ")。");
     wr_u32(out, 4, static_cast<uint32_t>(out.size() - 8));
 
     // Patch SCR_TEXTTYPE fnt_plain spacing & vspacing
@@ -1720,6 +1795,38 @@ bool patch_3ds_data_win(const PatchPaths& paths,
                 }
             }
             log("已修正 SCR_TEXTTYPE 字体间距 (" + std::to_string(patched) + " 处)。");
+
+            int pap_patched = 0;
+            bool saw_22 = false, saw_83 = false;
+            for (uint32_t p = bc; p + 0x70 < end; p += 4) {
+                uint32_t i0 = rd_u32(out, p);
+                if ((i0 >> 24) != 0x84) continue;
+                int16_t tw = rd_i16(out, p);
+                if (tw != 22 && tw != 83) continue;
+                uint32_t iv = rd_u32(out, p + 0x0C);
+                uint32_t isp = rd_u32(out, p + 0x14);
+                uint32_t ifnt = rd_u32(out, p + 0x64);
+                uint32_t iend = rd_u32(out, p + 0x6C);
+                if ((iv >> 24) == 0x84 && rd_i16(out, p + 0x0C) == 20 &&
+                    (isp >> 24) == 0x84 && rd_i16(out, p + 0x14) == 11 &&
+                    (ifnt >> 24) == 0x84 && rd_i16(out, p + 0x64) == 9 &&
+                    (iend >> 24) == 0x84 && rd_i16(out, p + 0x6C) == 135) {
+                    wr_i16(out, p + 0x0C, 22);
+                    wr_i16(out, p + 0x64, 16);
+                    if (tw == 22) saw_22 = true;
+                    if (tw == 83) saw_83 = true;
+                    ++pap_patched;
+                    std::ostringstream oss;
+                    oss << "已修正帕派瑞斯战斗气泡 tw=" << tw << " at 0x" << std::hex << p
+                        << " (vsp=0x" << (p + 0x0C) << ": 20->22, sp=0x" << (p + 0x14)
+                        << ": 11, font=0x" << (p + 0x64) << ": 9->16)";
+                    log(oss.str());
+                }
+            }
+            if (pap_patched != 2 || !saw_22 || !saw_83) {
+                err_msg = "未找到预期的 2 处帕派瑞斯战斗气泡打字机分支 (22/83)，实际匹配: " + std::to_string(pap_patched);
+                return false;
+            }
             break;
         }
     }
