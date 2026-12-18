@@ -9,7 +9,6 @@
    - 从 Fusion Pixel Font 官方 Release（`2026.11.10`，OFL-1.1）引入作为 `FONT[16]` 其余字符的回退字库：
      - `fonts/fusion-pixel-10px-proportional-zh_hans.bdf`
      - `fonts/fusion-pixel-10px-proportional-latin.bdf`
-   - 补充 `fonts/LICENSES/boutique-bitmap-9x9/OFL.txt`。
    - 对 `FONT[9]` 字符表（2,788 字符）做覆盖检查：缺字 5 个（`U+007F`、`轶 U+8F76`、`铒 U+94D2`、`锏 U+950F`、`靓 U+9753`），均不在帕派瑞斯战斗气泡台词中；已从 `FONT[16]` 字符集中剔除，确保 Python 与 C++ 构建结果不依赖系统回退字体。
 
 2. **重建 `FONT[16]`（`fnt_ja_papyrus_btl`）**
